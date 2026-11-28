@@ -5,6 +5,7 @@ const MAX_DEPTH = 4;
 export function extractHeredocs(command) {
   const s = String(command ?? "");
   const bodies = [];
+  const expanding = [];
   const openers = [];
   let out = "";
   let quote = null;
@@ -18,6 +19,7 @@ export function extractHeredocs(command) {
       const end = rest.findIndex((line) => line.trim() === p.tag);
       if (end === -1) continue;
       p.index = bodies.length;
+      if (!p.quoted) expanding.push(p.index);
       bodies.push(rest.slice(0, end).join("\n"));
       pos += rest.slice(0, end + 1).join("\n").length + 1;
     }
@@ -70,7 +72,7 @@ export function extractHeredocs(command) {
     if (c === "<" && s[i + 1] === "<" && s[i + 2] !== "<" && s[i - 1] !== "<") {
       const m = /^<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/.exec(s.slice(i));
       if (m) {
-        const p = { tag: m[3], text: m[0], index: -1 };
+        const p = { tag: m[3], text: m[0], index: -1, quoted: m[2] !== "" };
         pending.push(p);
         openers.push(p);
         out += `\u0000${openers.length - 1}\u0000`;
@@ -89,7 +91,7 @@ export function extractHeredocs(command) {
     const p = openers[Number(k)];
     return p.index === -1 ? p.text : `<<heredoc${p.index}`;
   });
-  return { flat, bodies };
+  return { flat, bodies, expanding };
 }
 
 /** The command without heredoc bodies, so their text is not read as commands. */
@@ -198,14 +200,28 @@ export function splitCommand(command) {
   return splitParts(command).map((p) => p.text);
 }
 
+function terminatorAfter(s, pos, tag) {
+  let at = pos;
+  while (at <= s.length) {
+    const nl = s.indexOf("\n", at);
+    const line = s.slice(at, nl === -1 ? s.length : nl);
+    if (line.trim() === tag) return nl === -1 ? s.length : nl + 1;
+    if (nl === -1) return -1;
+    at = nl + 1;
+  }
+  return -1;
+}
+
 function closingParen(s, from) {
   let depth = 1;
   let quote = null;
   let tags = [];
+  let cases = 0;
   for (let j = from; j < s.length; j += 1) {
     const c = s[j];
     if (quote) {
-      if (c === "\\" && quote === '"') j += 1;
+      if (c === "\\" && quote !== "'") j += 1;
+      else if (c === "'" && quote === "$'") quote = null;
       else if (c === quote) quote = null;
       continue;
     }
@@ -213,8 +229,24 @@ function closingParen(s, from) {
       j += 1;
       continue;
     }
+    if (c === "$" && s[j + 1] === "'") {
+      quote = "$'";
+      j += 1;
+      continue;
+    }
     if (c === "'" || c === '"') {
       quote = c;
+      continue;
+    }
+    if (c === "#" && /[\s;(]/.test(s[j - 1] ?? " ")) {
+      const nl = s.indexOf("\n", j);
+      j = (nl === -1 ? s.length : nl) - 1;
+      continue;
+    }
+    const word = /^[a-z]+/.exec(s.slice(j, j + 5))?.[0];
+    if (word && /[\s;(]/.test(s[j - 1] ?? " ") && /^(case|esac)$/.test(word) && /[\s;)]|$/.test(s[j + word.length] ?? "")) {
+      cases += word === "case" ? 1 : -1;
+      j += word.length - 1;
       continue;
     }
     if (c === "<" && s[j + 1] === "<" && s[j + 2] !== "<") {
@@ -228,15 +260,15 @@ function closingParen(s, from) {
     if (c === "\n" && tags.length > 0) {
       let pos = j + 1;
       for (const tag of tags) {
-        const rest = s.slice(pos).split("\n");
-        const end = rest.findIndex((line) => line.trim() === tag);
+        const end = terminatorAfter(s, pos, tag);
         if (end === -1) break;
-        pos += rest.slice(0, end + 1).join("\n").length + 1;
+        pos = end;
       }
       tags = [];
       j = pos - 1;
       continue;
     }
+    if (cases > 0 && (c === ")" || c === "(")) continue;
     if (c === "(") depth += 1;
     else if (c === ")" && (depth -= 1) === 0) return j;
   }
@@ -246,16 +278,23 @@ function closingParen(s, from) {
 /** Bodies of $(...), `...`, <(...) and >(...) outside single quotes. */
 export function substitutions(command) {
   const found = [];
-  let single = false;
+  let quote = null;
   for (let i = 0; i < command.length; i += 1) {
     const c = command[i];
-    if (c === "\\" && !single) {
+    if (c === "\\" && quote !== "'") {
       i += 1;
       continue;
     }
-    if (c === "'") single = !single;
-    if (single) continue;
-    if ((c === "$" || c === "<" || c === ">") && command[i + 1] === "(" && command[i + 2] !== "(") {
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      continue;
+    }
+    if (c === "'" && quote === null) {
+      quote = "'";
+      continue;
+    }
+    if (c === '"') quote = quote === '"' ? null : '"';
+    if ((c === "$" || ((c === "<" || c === ">") && quote === null)) && command[i + 1] === "(" && command[i + 2] !== "(") {
       const end = closingParen(command, i + 2);
       found.push(command.slice(i + 2, end));
       i = end;
@@ -350,10 +389,10 @@ export function parseSegment(segment) {
   while (changed && words.length > 0) {
     changed = false;
     const assign = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(words[0]);
-    if (/^[0-9]*(>>?|<|&>)$/.test(words[0]) && words.length > 1) {
+    if (/^[0-9]*(>>?|<|&>|<<<)$/.test(words[0]) && words.length > 1) {
       words.splice(0, 2);
       changed = true;
-    } else if (/^[0-9]*(>>?|<|&>)\S/.test(words[0])) {
+    } else if (/^[0-9]*(>>?|<|&>|<<<)\S/.test(words[0])) {
       words.shift();
       changed = true;
     } else if (/^[({]/.test(words[0]) && words[0].length > 1) {
@@ -455,7 +494,11 @@ function nested(seg, bodies) {
   if (seg.cmd === "trap" && seg.args[0] && !seg.args[0].startsWith("-")) return [seg.args[0]];
   if (seg.cmd === "find") {
     const names = seg.args.filter((a, i) => /^-(i?name|i?path)$/.test(seg.args[i - 1] ?? ""));
-    const found = names.length === 1 ? names[0] : "{}";
+    const firstTest = seg.args.findIndex((a) => a.startsWith("-") || a === "!" || a === "(");
+    const roots = firstTest === -1 ? seg.args : seg.args.slice(0, firstTest);
+    const plain = !seg.args.some((a) => /^(!|-not|-o|-or|-prune|-a|-and|\(|\))$/.test(a));
+    const local = roots.length > 0 && roots.every((r) => !/^(\/|~|\$|\.\.)/.test(r));
+    const found = names.length === 1 && plain && local ? `**/${names[0]}` : "{}";
     const out = [];
     seg.args.forEach((a, i) => {
       if (!FIND_EXEC.has(a)) return;
@@ -470,9 +513,10 @@ function nested(seg, bodies) {
 }
 
 export function segments(command, depth = 0) {
-  const { flat: noDocs, bodies } = extractHeredocs(String(command ?? ""));
+  const { flat: noDocs, bodies, expanding } = extractHeredocs(String(command ?? ""));
   const flat = noDocs.replace(/\\\n/g, " ");
-  const out = depth < MAX_DEPTH ? substitutions(flat).flatMap((s) => segments(s, depth + 1)) : [];
+  const inDocs = expanding.flatMap((k) => substitutions(bodies[k] ?? ""));
+  const out = depth < MAX_DEPTH ? [...substitutions(flat), ...inDocs].flatMap((s) => segments(s, depth + 1)) : [];
   let prev = null;
   for (const part of splitParts(flat)) {
     const seg = parseSegment(part.text);

@@ -57,7 +57,11 @@ export function isSecretPath(path, home = "") {
   let p = String(path ?? "").trim();
   if (!p || p.startsWith("!")) return false;
   if (home) p = p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
-  return expandBraces(p).some((one) => {
+  const raw = [...p.matchAll(/\{([^{}]*)\}/g)].flatMap((g) => {
+    const dir = p.slice(0, g.index).replace(/[^/]*$/, "");
+    return g[1].split(",").map((alt) => `${dir.replace(/[{}]/g, "")}${alt}`);
+  });
+  return [...expandBraces(p), ...raw].some((one) => {
     if (!/[*?[]/.test(one)) return plainSecretPath(one, home);
     const cut = one.lastIndexOf("/");
     const dir = cut === -1 ? "" : one.slice(0, cut + 1);

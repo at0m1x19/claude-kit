@@ -92,6 +92,7 @@ fi
 if [ $DO_GUARD -eq 1 ]; then
   MOVED=0
   MP_PATH=$(claude plugin marketplace list --json 2>/dev/null | jq -r --arg m "$MARKETPLACE" '.[] | select(.name == $m) | .path // .installLocation // ""' || true)
+  [ -n "$MP_PATH" ] && [ -d "$MP_PATH" ] && MP_PATH=$(cd "$MP_PATH" && pwd -P)
   if [ -n "$MP_PATH" ] && [ "$MP_PATH" != "$KIT_DIR" ]; then
     warn "marketplace $MARKETPLACE pointed at $MP_PATH; moving it to $KIT_DIR"
     claude plugin marketplace remove "$MARKETPLACE" >/dev/null

@@ -223,3 +223,11 @@ test("fable review: heredocs, pipes into a shell, prod names and flags", async (
     expect(`${c} → ${run(c, extra)}`).toBe(`${c} → ${want}`);
   }
 });
+
+test("fifth review: find -exec rm with negation, -o, -prune or a home/root start asks", async () => {
+  for (const c of ["find ~ ! -name node_modules -exec rm -rf {} +", "find / -name build -o -type d -exec rm -rf {} +",
+    "find ~ -name node_modules -prune -o -exec rm -rf {} +", "find ~ -name build -exec rm -rf {} +", "find . -name build -exec rm -rf {} +"]) {
+    expect(`${c} → ${run(c, { cwd: "/work/repo" })}`).toBe(`${c} → ask`);
+  }
+  expect(run("find . -name __pycache__ -exec rm -rf {} +", { cwd: "/work/repo" })).toBe("allow");
+});

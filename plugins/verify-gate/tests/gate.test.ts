@@ -67,5 +67,6 @@ test('scratch files do not count as edits; claude plugin test counts as a test r
   expect(isCode('/Users/me/.claude/jobs/x/tmp/review3/p1.mjs')).toBe(false)
   expect(isCode('/tmp/probe.mjs')).toBe(false)
   expect(isCode('/repo/plugins/a/hooks/rules.mjs')).toBe(true)
+  expect(isCode('/repo/.claude/hooks/check.py')).toBe(true)
   expect(isTestCommand('cd plugins/a && claude plugin test .')).toBe(true)
 })

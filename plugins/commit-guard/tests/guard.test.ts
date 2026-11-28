@@ -112,3 +112,16 @@ test("a commit picked in Claude's question form counts as approval for the turn"
   await $.tool.call({ tool: "AskUserQuestion", questions: [{ question: "Commit the fix?", header: "Commit", options: [{ label: "Commit and push", description: "" }, { label: "Not yet", description: "" }], multiSelect: false }] });
   expect(await $.tool.call({ tool: "Bash", command: "git commit -m x && git push" })).toEqual({ result: "ran" });
 });
+
+test("a form that closed by itself while the user was away approves nothing", async ($, on) => {
+  on("ui.toast", () => ({ value: undefined }));
+  on("fs.read", () => ({ value: "" }));
+  on("session.messages", () => ({ value: [] }));
+  on("prompt.submit", ($, e) => ({ text: e.text }));
+  on("tool.call", ($, e) => (e.tool === "AskUserQuestion"
+    ? { result: { questions: e.questions, answers: { "Next?": "Commit and push" }, afkTimeoutMs: 60000 } }
+    : { result: "ran" }));
+  await $.prompt.submit({ text: "fix the login test", origin: { kind: "composer" } });
+  await $.tool.call({ tool: "AskUserQuestion", questions: [{ question: "Next?", header: "Next", options: [{ label: "Commit and push", description: "" }, { label: "Wait", description: "" }], multiSelect: false }] });
+  expect((await $.tool.call({ tool: "Bash", command: "git push" })).deny).toContain("push approval");
+});

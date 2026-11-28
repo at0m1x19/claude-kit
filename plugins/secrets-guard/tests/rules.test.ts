@@ -69,3 +69,11 @@ test("fable review: globs, case, dumps, uploads and printers ask; captured or re
     expect(`${c} → ${bashExposure(c, HOME).join(",")}`).toBe(`${c} → `);
   }
 });
+
+test("fifth review: brace lists that hide .env still ask", async () => {
+  const many = Array.from({ length: 70 }, (_, i) => `a${i}`).join(",");
+  for (const c of ["cat {.env,x:y}", `cat {${many},.env}`, "cat {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{.env,x}"]) {
+    expect(`${c.slice(0, 30)} → ${bashExposure(c, HOME).length > 0}`).toBe(`${c.slice(0, 30)} → true`);
+  }
+  expect(bashExposure("cat {a,b}.json", HOME)).toEqual([]);
+});

@@ -1,5 +1,5 @@
 import { expect, test } from "claude-code/testing";
-import { approves, messageFiles, outgoingText, requiredApprovals, textProblems } from "../hooks/rules.mjs";
+import { approvedBy, approves, messageFiles, outgoingText, requiredApprovals, textProblems } from "../hooks/rules.mjs";
 
 test("which commands need approval", async () => {
   expect(requiredApprovals("git commit -m 'Fix login'")).toEqual(["commit"]);
@@ -109,4 +109,15 @@ test("third review: combined flags, пуш-уведомления, reset HEAD, c
     expect(`${c} → ${requiredApprovals(c).join(",")}`).toBe(`${c} → `);
   }
   for (const c of ["git reset main", "git reset HEAD~1", "git reset abc1234", "git pull --rebase"]) expect(`${c} → ${requiredApprovals(c).join(",")}`).toBe(`${c} → commit`);
+});
+
+test("fifth review: later messages override, phrases that must approve, glab -R", async () => {
+  expect(approvedBy("push", ["fix the bug, then commit and push", "wait, don't push, I want to review first"])).toBe(false);
+  expect(approvedBy("commit", ["fix the bug, then commit and push", "wait, don't push, I want to review first"])).toBe(true);
+  for (const [kind, text] of [["push", "git push origin main"], ["commit", "To finish, commit and push."], ["commit", "Error is fixed, commit it"],
+    ["push", "Запушь и проверь что всё работает"], ["commit", "commit to main and push"], ["push", "push back to origin"]]) {
+    expect(`${kind}: ${text} → ${approves(kind, text)}`).toBe(`${kind}: ${text} → true`);
+  }
+  expect(approves("push", "I got this:\ngit push --set-upstream origin feat\nwhat now?")).toBe(false);
+  expect(requiredApprovals("glab -R o/r mr create -t x")).toEqual(["publish"]);
 });

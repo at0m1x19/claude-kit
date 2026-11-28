@@ -93,7 +93,7 @@ async function load($: EngineInterface, asked: string): Promise<BranchDiff> {
   const commits = (await git($, ['log', '--oneline', `${fork}..HEAD`])) ?? ''
   const stat = (await git($, ['diff', '--stat', fork])) ?? ''
   const body = (await git($, ['diff', '--no-color', fork])) ?? ''
-  const untracked = ((await git($, ['ls-files', '--others', '--exclude-standard'])) ?? '').split('\n').filter(Boolean)
+  const untracked = ((await git($, ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard'])) ?? '').split('\n').filter(Boolean)
   const added: string[] = []
   for (const file of untracked.slice(0, 20)) {
     try {

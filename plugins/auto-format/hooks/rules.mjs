@@ -27,7 +27,7 @@ const TRIPLE = ['"""', "'''"];
 const SHELLISH = new Set(["sh", "bash", "zsh"]);
 const CONFIGISH = new Set(["yaml", "yml", "toml", "ini", "conf", "cfg"]);
 
-const REGEX_LITERAL = /(^|[=(,;:!&|?{}[\]+\-*%~^<>]|\breturn|\btypeof)\s*\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])+\/[dgimsuvy]*/g;
+const REGEX_LITERAL = /(^|[=(,;:!&|?{[+\-*%~^<>]|\breturn|\btypeof)\s*\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])+\/[dgimsuvy]*/g;
 
 function withoutStrings(t) {
   return t.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""').replace(REGEX_LITERAL, "$1/re/");

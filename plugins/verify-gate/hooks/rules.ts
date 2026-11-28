@@ -32,7 +32,7 @@ export function isTestCommand(command: string): boolean {
 
 const CODE = /\.(py|pyi|[cm]?[jt]sx?|java|kt|kts|go|rs|rb|php|cs|swift|scala|vue|svelte|sql|sh)$/
 
-const SCRATCH = /(^|\/)\.claude\/|^\/(private\/)?tmp\/|^\/var\/folders\/|(^|\/)(scratchpad|node_modules|\.venv)\//
+const SCRATCH = /^(~|\/Users\/[^/]+|\/home\/[^/]+|\/root)\/\.claude\/|^\/(private\/)?tmp\/|^\/var\/folders\/|(^|\/)(scratchpad|node_modules|\.venv)\//
 
 export function isCode(path: string): boolean {
   const p = String(path ?? '')

@@ -1,4 +1,4 @@
-import { approves, messageFiles, outgoingText, ownWords, requiredApprovals, textProblems } from "./rules.mjs";
+import { approvedBy, messageFiles, outgoingText, ownWords, requiredApprovals, textProblems } from "./rules.mjs";
 
 const PHRASES = {
   commit: '"commit" / "закоммить"',
@@ -7,15 +7,15 @@ const PHRASES = {
 };
 const USER_ORIGINS = new Set(["composer", "bridge", "sdk"]);
 
-let lastPrompt = null;
+let messages = null;
 
 export function register(on) {
   on("prompt.submit", async ($, e, next) => {
     const fromUser = !e.isMeta && (e.origin === undefined || USER_ORIGINS.has(e.origin.kind));
     const text = e.command ? `${e.command.name} ${e.command.args}`.trim() : e.text;
-    if (fromUser && e.turnId !== undefined) lastPrompt = [lastPrompt ?? "", text].join("\n");
-    else if (fromUser) lastPrompt = text;
-    else if (e.turnId === undefined) lastPrompt = "";
+    if (fromUser && e.turnId !== undefined) messages = [...(messages ?? []), text];
+    else if (fromUser) messages = [text];
+    else if (e.turnId === undefined) messages = [];
     return next(e);
   });
 
@@ -24,8 +24,9 @@ export function register(on) {
   on("tool.call", { tool: "AskUserQuestion" }, async ($, e, next) => {
     const ran = await next(e);
     if (next.origin.plugin !== "engine" || e.agentId !== undefined || ran.isError || ran.deny !== undefined) return ran;
+    if (ran.result?.afkTimeoutMs !== undefined) return ran;
     const answers = Object.values(ran.result?.answers ?? {}).map(String).filter(Boolean);
-    if (answers.length > 0) lastPrompt = [lastPrompt ?? "", ...answers].join("\n");
+    if (answers.length > 0) messages = [...(messages ?? []), answers.join("\n")];
     return ran;
   });
 
@@ -39,8 +40,8 @@ async function guardBash($, e, next) {
   const needed = requiredApprovals(command);
   if (needed.length === 0) return next(e);
 
-  const prompt = lastPrompt ?? (await promptFromTranscript($));
-  const missing = needed.filter((kind) => !approves(kind, prompt));
+  const said = messages ?? [await promptFromTranscript($)];
+  const missing = needed.filter((kind) => !approvedBy(kind, said));
   if (missing.length > 0) {
     $.ui.toast(`commit-guard: blocked ${missing.join(" + ")} without your approval`);
     return {

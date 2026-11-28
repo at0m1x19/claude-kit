@@ -32,6 +32,13 @@ const GLAB = {
   repo: { create: "publish", delete: "publish", archive: "publish" },
 };
 
+function glabAction(args) {
+  const words = args.filter((a, i) => !/^(-R|--repo)$/.test(a) && !/^(-R|--repo)$/.test(args[i - 1] ?? "") && !a.startsWith("--repo="));
+  const [group, verb] = words.filter((a) => !a.startsWith("-"));
+  if (group === "api") return ghAction(words);
+  return GLAB[group]?.[verb] ?? null;
+}
+
 function looksLikeRef(a) {
   return /^(HEAD|@)([~^]\d*|@\{[^}]*\})+$/.test(a) || /^(ORIG_HEAD|FETCH_HEAD|MERGE_HEAD)$/.test(a)
     || (/^[0-9a-f]{6,40}$/.test(a) && /\d/.test(a)) || /^(origin|upstream)\/[\w./-]+$/.test(a) || /^(main|master|develop|trunk)$/.test(a);
@@ -82,7 +89,7 @@ export function requiredApprovals(command) {
   for (const seg of segments(String(command ?? ""))) {
     const action = seg.cmd === "git" ? gitAction(seg.args)
       : seg.cmd === "gh" ? ghAction(seg.args)
-      : seg.cmd === "glab" ? GLAB[seg.args.filter((a) => !a.startsWith("-"))[0]]?.[seg.args.filter((a) => !a.startsWith("-"))[1]] ?? null
+      : seg.cmd === "glab" ? glabAction(seg.args)
       : HTTP_CLIENTS.has(seg.cmd) && seg.args.some((a) => FORGE_API.test(a)) && httpRequest(seg).writes ? "publish"
       : null;
     if (action) needed.add(action);
@@ -92,8 +99,8 @@ export function requiredApprovals(command) {
 
 const L = "a-zа-яё";
 const VERBS = {
-  commit: new RegExp(`(?<![${L}-])((make|do|create)\\s+(a|the)\\s+commit|commit)(?![${L}-])(?!\\s+(message|messages|msg|hooks?|hash|history|log|id|sha|author|date|title|body|style|convention|template|to)s?\\b)`, "gi"),
-  push: new RegExp(`(?<![${L}-])push(?![${L}-])(?!\\s+(notifications?|events?|tokens?|service|messages?|api|subscriptions?|back)\\b)`, "gi"),
+  commit: new RegExp(`(?<![${L}-])((make|do|create)\\s+(a|the)\\s+commit|commit)(?![${L}-])(?!\\s+(message|messages|msg|hooks?|hash|history|log|id|sha|author|date|title|body|style|convention|template)s?\\b)(?!\\s+to\\s+(one|an?|this|that|the|a single)\\s+(approach|plan|idea|design|decision|direction|path|course|solution|option)\\b)`, "gi"),
+  push: new RegExp(`(?<![${L}-])push(?![${L}-])(?!\\s+(notifications?|events?|tokens?|service|messages?|api|subscriptions?)\\b)(?!\\s+back\\b(?!\\s+to\\s+(origin|upstream|remote|github|gitlab|main|master)\\b))`, "gi"),
   publish: new RegExp(`(?<![${L}-])(post|publish|send it|(create|open|make|raise|file)\\s+(a\\s+|the\\s+)?(pr|pull request|issue))(?![${L}-])(?!\\s+(request|requests|processing|mortem|body|data|method|handler|endpoint|step|job|script|hook|template|description|title|checklist)s?\\b)(?!\\s+(a|an|the|this)\\s+(\\w+\\s+)?requests?\\b)(?!\\s+to\\s+\\/)`, "gi"),
 };
 const RU = {
@@ -125,12 +132,13 @@ export function ownWords(text) {
     .replace(/`[^`\n]*`/g, "")
     .split("\n")
     .filter((line) => !/^\s*>/.test(line) && !/^( {4,}|\t)/.test(line) && !/^\s*commit [0-9a-f]{7,40}\b/.test(line)
-      && !/^(Author|Date|Merge|fatal|error|hint|warning|remote|To|From):?\s/i.test(line))
+      && !/^(Author|Date|Merge):\s/.test(line) && !/^(fatal|error|hint|warning|remote):\s/i.test(line)
+      && !/^(To|From)\s+(\S+@\S+:|https?:\/\/|git@|ssh:\/\/)/.test(line))
     .join("\n")
     .trim();
 }
 
-function clauseApproves(kind, clause) {
+function clauseApproves(kind, clause, pasted) {
   const text = clause.replace(/\bas[- ]is\b/gi, "");
   const hit = (m) => {
     const before = text.slice(0, m.index).trim();
@@ -141,13 +149,14 @@ function clauseApproves(kind, clause) {
   };
   for (const m of text.matchAll(RU[kind])) {
     const before = text.slice(0, m.index).trim();
-    const bareNoun = /^пуш$/i.test(m[0]) && !(before === "" || LEAD_IN.test(before));
-    if (!bareNoun && !STATE_AFTER.test(text.slice(m.index + m[0].length)) && hit(m)) return true;
+    const bare = /^пуш$/i.test(m[0]);
+    if (bare && (!(before === "" || LEAD_IN.test(before)) || STATE_AFTER.test(text.slice(m.index + m[0].length)))) continue;
+    if (hit(m)) return true;
   }
   for (const m of text.matchAll(VERBS[kind])) {
     const before = text.slice(0, m.index).trim();
     const after = text.slice(m.index + m[0].length).split(CONJUNCTION)[0];
-    if (/(^|\s)git$/i.test(before) && /\S/.test(after.replace(/[.!]/g, ""))) continue;
+    if (pasted && /(^|\s)git$/i.test(before) && /\S/.test(after.replace(/[.!]/g, ""))) continue;
     if ((before === "" || LEAD_IN.test(before)) && hit(m)) return true;
   }
   return false;
@@ -155,13 +164,38 @@ function clauseApproves(kind, clause) {
 
 /** True when the person's own message asks for this kind of action (commit, push, publish). */
 export function approves(kind, prompt) {
+  const pasted = /\?|^(fatal|error|hint|warning):/im.test(String(prompt ?? ""));
   let text = ownWords(prompt);
   if (text.includes("?")) text = text.split("\n").filter((l) => !LIST_ITEM.test(l)).join("\n");
   const sentences = text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
   return sentences.some((s) => {
     if (s.endsWith("?") && (!POLITE_QUESTION.test(s) || /\s(or|или)\s/i.test(s))) return false;
-    return s.split(/[,;]\s*/).some((c) => c.trim() && clauseApproves(kind, c.trim().replace(/^([-*•+]|\d+[.)])\s+/, "")));
+    return s.split(/[,;]\s*/).some((c) => c.trim() && clauseApproves(kind, c.trim().replace(/^([-*•+]|\d+[.)])\s+/, ""), pasted));
   });
+}
+
+const MENTION = {
+  commit: /commit|коммит|закоммит|зафиксир/i,
+  push: /push|пуш/i,
+  publish: /\bpost\b|publish|\bpr\b|pull request|запост|опубликуй|пулл?\s*-?\s*реквест/i,
+};
+const RETRACT = /\b(not|don'?t|do not|never|no|wait|stop|hold (on|off)|cancel|later|tomorrow|until)\b|(?<![а-яё])(не|подожди\S*|стоп|отмен\S*|рано|позже|завтра)(?![а-яё])/i;
+
+/** true when a message asks for the action, false when it holds it back, null when it is silent. */
+export function decision(kind, text) {
+  if (approves(kind, text)) return true;
+  const own = ownWords(text);
+  return MENTION[kind].test(own) && RETRACT.test(own) ? false : null;
+}
+
+/** The newest message that speaks about the action decides it. */
+export function approvedBy(kind, messages) {
+  let verdict = null;
+  for (const m of messages) {
+    const d = decision(kind, m);
+    if (d !== null) verdict = d;
+  }
+  return verdict === true;
 }
 
 const ATTRIBUTION = /co-authored-by:|generated with \[?claude|🤖 generated|noreply@anthropic\.com/i;
