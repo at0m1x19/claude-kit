@@ -1,25 +1,29 @@
-// prod-guard rules: pure functions, no mods API. The hooks module (guard.mjs)
-// feeds them a Bash command and gets back allow / ask / deny with a reason.
+import { gitSubcommand, HTTP_CLIENTS, httpRequest, segments } from "./shell.mjs";
+
+export { parseSegment, segments, splitCommand, stripHeredocs, tokenize } from "./shell.mjs";
+
+const OLD_MARKER = "\\b(prod|production|prd)\\b";
+const MARKER = "(?<![a-z0-9])(prod|production|prd)(?![a-z0-9])";
 
 export const DEFAULT_CONFIG = Object.freeze({
-  // AWS profiles whose name contains one of these tokens count as prod
-  // (split on - _ . : /), e.g. "acme-prod-admin" matches "prod".
   prodAwsProfiles: ["prod", "production", "prd"],
-  // Regexes (case-insensitive), matched where an environment is picked:
-  // env values, URLs, --env-like flags, a bare argument such as `deploy.sh prod`.
-  prodMarkers: ["\\b(prod|production|prd)\\b"],
-  // Plain substrings, e.g. "app.example.com". Matched like prodMarkers.
+  prodMarkers: [MARKER],
   prodHosts: [],
-  // Force-push to these is refused outright. "*" works as a glob.
   protectedBranches: ["main", "master", "develop", "release/*"],
-  // rm -rf on these paths (or anything inside them) goes through without a question.
   safeRmPaths: [
     "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
     ".ruff_cache", ".tox", "dist", "build", "coverage", "htmlcov", ".coverage",
     "allure-results", "allure-report", "test-results", "playwright-report",
     "screenshots", "videos", "traces", "reports", ".claude/worktrees", "/tmp",
+    ".next", ".nuxt", ".turbo", ".cache", ".parcel-cache", "target", "tmp",
+    "/private/tmp", "/var/folders", "$TMPDIR",
   ],
 });
+
+const ANYWHERE_SAFE = new Set([
+  "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+  ".tox", ".next", ".nuxt", ".turbo", ".cache", ".parcel-cache", ".coverage",
+]);
 
 export function normalizeConfig(raw) {
   const cfg = { ...DEFAULT_CONFIG };
@@ -30,14 +34,9 @@ export function normalizeConfig(raw) {
       }
     }
   }
+  cfg.prodMarkers = cfg.prodMarkers.map((m) => (m === OLD_MARKER ? MARKER : m));
   return cfg;
 }
-
-import { segments } from "./shell.mjs";
-
-export { parseSegment, segments, splitCommand, stripHeredocs, tokenize } from "./shell.mjs";
-
-// ---------------------------------------------------------------- matchers
 
 function globToRegex(glob) {
   const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
@@ -56,29 +55,38 @@ export function isProdProfile(profile, cfg) {
   return cfg.prodAwsProfiles.some((p) => parts.includes(p.toLowerCase()));
 }
 
+function markerHit(text, cfg) {
+  for (const src of cfg.prodMarkers) {
+    try {
+      const m = new RegExp(src, "i").exec(text);
+      if (m) return m[0];
+    } catch {}
+  }
+  return null;
+}
+
 export function prodMarkerHit(text, cfg) {
   const hit = markerHit(text, cfg);
   if (hit) return hit;
   const lower = text.toLowerCase();
-  for (const host of cfg.prodHosts) {
-    if (lower.includes(host.toLowerCase())) return host;
-  }
-  return null;
+  return cfg.prodHosts.find((host) => lower.includes(host.toLowerCase())) ?? null;
 }
 
 function cleanPath(p) {
   return p.replace(/\/{2,}/g, "/").replace(/^\.\//, "").replace(/\/\*+$/, "").replace(/\/+$/, "");
 }
 
-export function isSafeRmTarget(target, cfg, cwd = null) {
-  let t = cleanPath(target);
+export function isSafeRmTarget(target, cfg, cwd = null, cdAway = false) {
+  let t = cleanPath(target).replace(/^\$\{TMPDIR\}/, "$TMPDIR");
   if (cwd && t.startsWith(`${cwd}/`)) t = t.slice(cwd.length + 1);
-  if (t === "" || t.includes("..") || /^[~$]/.test(t) || t === "*" || t === ".") return false;
+  if (t === "" || t.includes("..") || t === "*" || t === ".") return false;
+  if (/^[~$]/.test(t) && !/^\$TMPDIR(\/|$)/.test(t)) return false;
   return cfg.safeRmPaths.some((raw) => {
     const s = cleanPath(raw);
-    if (s.startsWith("/")) return t === s || t.startsWith(`${s}/`);
-    if (t.startsWith("/")) return false;
-    return t === s || t.endsWith(`/${s}`) || t.startsWith(`${s}/`) || t.includes(`/${s}/`);
+    if (s.startsWith("/") || s.startsWith("$")) return t === s || t.startsWith(`${s}/`);
+    if (t.startsWith("/") || t.startsWith("$") || cdAway) return false;
+    if (t === s || t.startsWith(`${s}/`)) return true;
+    return ANYWHERE_SAFE.has(s) && (t.endsWith(`/${s}`) || t.includes(`/${s}/`));
   });
 }
 
@@ -87,82 +95,89 @@ function isCatastrophicRmTarget(target) {
   return ["", "~", "$HOME", "${HOME}"].includes(t);
 }
 
-// ---------------------------------------------------------------- rules
-
 const allow = { action: "allow" };
 const ask = (label, reason) => ({ action: "ask", label, reason });
 const deny = (label, reason) => ({ action: "deny", label, reason });
 
+const LONG_FLAGS = {
+  push: ["--mirror", "--delete", "--force", "--force-with-lease", "--force-if-includes", "--all", "--tags", "--dry-run", "--branches"],
+  reset: ["--hard", "--soft", "--mixed", "--merge", "--keep"],
+  checkout: ["--force", "--patch", "--ours", "--theirs"],
+  switch: ["--force", "--discard-changes", "--force-create"],
+  clean: ["--force", "--dry-run"],
+  branch: ["--delete", "--force"],
+};
+
+function expandFlags(sub, rest) {
+  const known = LONG_FLAGS[sub] ?? [];
+  return rest.map((a) => {
+    if (!a.startsWith("--") || a.length < 4 || known.includes(a.split("=")[0])) return a;
+    const [name, ...value] = a.split("=");
+    const hits = known.filter((k) => k.startsWith(name));
+    return hits.length === 1 ? [hits[0], ...value].join("=") : a;
+  });
+}
+
+function shortLetters(rest) {
+  return rest.filter((a) => /^-[a-zA-Z0-9]+$/.test(a)).join("");
+}
+
 function gitRule(seg, ctx) {
-  const { args } = seg;
-  let i = 0;
-  while (i < args.length && args[i].startsWith("-")) {
-    i += args[i] === "-C" || args[i] === "-c" ? 2 : 1;
-  }
-  const sub = args[i];
-  const rest = args.slice(i + 1);
-  const shortFlags = rest.filter((a) => /^-[a-zA-Z]+$/.test(a)).join("");
-  if (sub === "push") return pushRule(rest, shortFlags, ctx);
-  if (sub === "branch" && (shortFlags.includes("D")
-      || ((shortFlags.includes("d") || rest.includes("--delete")) && (shortFlags.includes("f") || rest.includes("--force"))))) {
+  const { sub, rest: raw } = gitSubcommand(seg.args);
+  const rest = expandFlags(sub, raw);
+  const short = shortLetters(rest);
+  if (sub === "push") return pushRule(rest, short, ctx);
+  if (sub === "branch" && (short.includes("D")
+      || ((short.includes("d") || rest.includes("--delete")) && (short.includes("f") || rest.includes("--force"))))) {
     return ask(`git branch ${rest.join(" ")}`, "deletes the branch, including commits not merged anywhere");
   }
-  if (sub === "branch" && rest.some((a) => /^-[a-zA-Z]*[fMC]/.test(a) || a === "--force")) {
+  if (sub === "branch" && (/[fMC]/.test(short) || rest.includes("--force"))) {
     const moved = rest.filter((a) => !a.startsWith("-")).find((b) => isProtectedBranch(b, ctx.config));
     if (moved) return ask(`git branch ${rest.join(" ")}`, `moves protected branch ${moved}; its commits may be lost`);
   }
-  if (sub === "update-ref") {
-    return ask(`git update-ref ${rest.join(" ")}`, "rewrites where a branch points; commits can be lost");
-  }
-  if (sub === "stash" && (rest[0] === "drop" || rest[0] === "clear")) {
-    return ask(`git stash ${rest[0]}`, "deletes the stashed changes");
-  }
-  if (sub === "reset" && rest.includes("--hard")) {
-    return ask("git reset --hard", "throws away all uncommitted changes; there is no undo");
-  }
+  if (sub === "update-ref") return ask(`git update-ref ${rest.join(" ")}`, "rewrites where a branch points; commits can be lost");
+  if (sub === "stash" && (rest[0] === "drop" || rest[0] === "clear")) return ask(`git stash ${rest[0]}`, "deletes the stashed changes");
+  if (sub === "reset" && rest.includes("--hard")) return ask("git reset --hard", "throws away all uncommitted changes; there is no undo");
   if (sub === "clean") {
-    const forced = rest.some((a) => a === "--force" || (/^-[a-zA-Z]+$/.test(a) && a.includes("f")));
-    const dry = rest.some((a) => a === "--dry-run" || (/^-[a-zA-Z]+$/.test(a) && a.includes("n")));
+    const forced = rest.includes("--force") || short.includes("f");
+    const dry = rest.includes("--dry-run") || short.includes("n");
     if (forced && !dry) return ask("git clean -f", "deletes files git does not track; there is no undo");
   }
   const discardReason = "throws away uncommitted changes in these files; there is no undo";
   if (sub === "checkout") {
     const dd = rest.indexOf("--");
-    if (rest.includes(".") || rest.includes("-f") || rest.includes("--force") || (dd !== -1 && dd < rest.length - 1)) {
+    const positional = (dd === -1 ? rest : rest.slice(0, dd)).filter((a) => !a.startsWith("-"));
+    const creates = /[bB]/.test(short) || rest.includes("--orphan");
+    const fileLike = positional.some((p) => p === "." || /\.\w+$/.test(p) || (p.includes("/") && !/^(origin|upstream)\//.test(p)));
+    if (rest.includes("--force") || rest.includes("--patch") || /[fp]/.test(short) || (dd !== -1 && dd < rest.length - 1)
+        || (!creates && (fileLike || positional.length >= 2))) {
       return ask(`git checkout ${rest.join(" ")}`, discardReason);
     }
   }
-  if (sub === "switch" && rest.some((a) => a === "-f" || a === "--force" || a === "--discard-changes")) {
+  if (sub === "switch" && (/f/.test(short) || rest.includes("--force") || rest.includes("--discard-changes"))) {
     return ask(`git switch ${rest.join(" ")}`, discardReason);
   }
   if (sub === "restore") {
-    const stagedOnly = (rest.includes("--staged") || rest.includes("-S")) && !rest.includes("--worktree") && !rest.includes("-W");
-    if (!stagedOnly && rest.some((a) => !a.startsWith("-"))) {
-      return ask(`git restore ${rest.join(" ")}`, discardReason);
-    }
+    const stagedOnly = (rest.includes("--staged") || short.includes("S")) && !rest.includes("--worktree") && !short.includes("W");
+    if (!stagedOnly && rest.some((a) => !a.startsWith("-"))) return ask(`git restore ${rest.join(" ")}`, discardReason);
   }
   return allow;
 }
 
 const PUSH_VALUE_OPTS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
 
-function pushRule(rest, shortFlags, ctx) {
+function pushRule(rest, short, ctx) {
   const flags = [];
   const positional = [];
   for (let j = 0; j < rest.length; j += 1) {
-    if (PUSH_VALUE_OPTS.has(rest[j])) {
-      j += 1;
-    } else if (rest[j].startsWith("-")) {
-      flags.push(rest[j]);
-    } else {
-      positional.push(rest[j]);
-    }
+    if (PUSH_VALUE_OPTS.has(rest[j])) j += 1;
+    else if (rest[j].startsWith("-")) flags.push(rest[j]);
+    else positional.push(rest[j]);
   }
+  if (flags.includes("--dry-run") || short.includes("n")) return allow;
   const refs = positional.slice(1);
-  if (flags.includes("--mirror")) {
-    return deny("git push --mirror", "overwrites and deletes branches on the remote, protected ones included");
-  }
-  const deleting = flags.includes("--delete") || shortFlags.includes("d");
+  if (flags.includes("--mirror")) return deny("git push --mirror", "overwrites and deletes branches on the remote, protected ones included");
+  const deleting = flags.includes("--delete") || short.includes("d");
   const deleted = deleting
     ? refs.map((r) => r.replace(/^\+/, "").split(":").pop())
     : refs.filter((r) => /^\+?:./.test(r)).map((r) => r.replace(/^\+?:/, ""));
@@ -171,30 +186,33 @@ function pushRule(rest, shortFlags, ctx) {
     if (protectedRef) return deny(`git push --delete → ${protectedRef}`, `deletes protected branch ${protectedRef} on the remote`);
     return ask(`git push --delete → ${deleted.join(", ")}`, "deletes a branch on the server");
   }
-  const force = shortFlags.includes("f") || refs.some((r) => r.startsWith("+"))
+  const force = short.includes("f") || refs.some((r) => r.startsWith("+"))
     || flags.some((a) => a === "--force" || a.startsWith("--force-with-lease") || a === "--force-if-includes");
   if (!force) return allow;
+  if (flags.includes("--all") || flags.includes("--branches")) {
+    return deny("git push --force --all", "force-pushes every branch, protected ones included");
+  }
   const targets = (refs.length > 0 ? refs : [""]).map((r) => {
     const ref = r.replace(/^\+/, "");
     const t = ref.includes(":") ? ref.split(":")[1] : ref;
-    return !t || t === "HEAD" ? ctx.currentBranch ?? "" : t;
+    return !t || t === "HEAD" || t === "@" ? ctx.currentBranch ?? "" : t;
   });
   const protectedTarget = targets.find((t) => isProtectedBranch(t, ctx.config));
-  if (protectedTarget) {
-    return deny(`git push --force → ${protectedTarget}`, `force-push to protected branch ${protectedTarget}`);
-  }
-  const shown = targets.filter(Boolean).join(", ");
-  return ask(`git push --force${shown ? ` → ${shown}` : ""}`, "force-push replaces the branch history on the server; other people's commits there can be lost");
+  if (protectedTarget) return deny(`git push --force → ${protectedTarget}`, `force-push to protected branch ${protectedTarget}`);
+  const shown = flags.includes("--tags") ? "tags" : targets.filter(Boolean).join(", ");
+  return ask(`git push --force${shown ? ` → ${shown}` : ""}`,
+    "force-push replaces history on the server; other people's commits there can be lost");
 }
 
 function rmRule(seg, ctx) {
   const flags = seg.args.filter((a) => a.startsWith("-") && a !== "-");
   const recursive = flags.some((f) => f === "--recursive" || (/^-[^-]/.test(f) && /[rR]/.test(f)));
   if (!recursive) return allow;
-  const targets = seg.args.filter((a) => !a.startsWith("-"));
+  const targets = seg.args.filter((a) => !a.startsWith("-") && a !== "");
+  if (targets.length === 0) return allow;
   const label = `rm ${flags.join(" ")} ${targets.join(" ")}`.trim();
   if (targets.some(isCatastrophicRmTarget)) return deny(label, "deletes the root or home directory");
-  if (targets.length > 0 && targets.every((t) => isSafeRmTarget(t, ctx.config, ctx.cwd))) return allow;
+  if (targets.length > 0 && targets.every((t) => isSafeRmTarget(t, ctx.config, ctx.cwd, ctx.cdAway))) return allow;
   return ask(label, "deletes a folder and everything in it; there is no undo");
 }
 
@@ -212,8 +230,15 @@ function awsRule(seg, ctx) {
   const positional = [];
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
-    if (a.startsWith("--profile=")) { profile = a.slice(10); continue; }
-    if (a === "--profile") { profile = args[i + 1] ?? null; i += 1; continue; }
+    if (a.startsWith("--profile=")) {
+      profile = a.slice(10);
+      continue;
+    }
+    if (a === "--profile") {
+      profile = args[i + 1] ?? null;
+      i += 1;
+      continue;
+    }
     if (a.startsWith("--")) {
       if (!a.includes("=") && AWS_VALUE_OPTS.has(a)) i += 1;
       continue;
@@ -224,7 +249,6 @@ function awsRule(seg, ctx) {
   profile = [profile, seg.env.AWS_PROFILE, seg.env.AWS_DEFAULT_PROFILE,
     ctx.shellEnv?.AWS_PROFILE, ctx.shellEnv?.AWS_DEFAULT_PROFILE, ctx.envAwsProfile].find(Boolean) ?? null;
   if (!isProdProfile(profile, ctx.config)) return allow;
-
   const [service = "", op = ""] = positional;
   const label = `aws ${service} ${op} (profile ${profile})`.replace(/\s+/g, " ");
   if ((service === "sts" && op === "get-caller-identity") || (service === "sso" && op === "login")
@@ -232,33 +256,34 @@ function awsRule(seg, ctx) {
     return allow;
   }
   const syncDelete = service === "s3" && op === "sync" && args.includes("--delete");
-  if (AWS_DESTRUCTIVE.test(op) || syncDelete) {
-    return deny(label, `destructive operation in a prod AWS account (profile ${profile})`);
-  }
+  if (AWS_DESTRUCTIVE.test(op) || syncDelete) return deny(label, `destructive operation in a prod AWS account (profile ${profile})`);
   if (AWS_READ.test(op)) return allow;
   return ask(label, `changes something in a production AWS account (profile ${profile})`);
 }
 
-const HTTP_CLIENTS = new Set(["curl", "wget", "http", "https", "xh", "httpie"]);
-
-function httpIsMutating(seg) {
-  const a = seg.args;
-  for (let i = 0; i < a.length; i += 1) {
-    const x = a[i];
-    if ((x === "-X" || x === "--request") && a[i + 1] && a[i + 1].toUpperCase() !== "GET" && a[i + 1].toUpperCase() !== "HEAD") return true;
-    if (/^-X(?!GET|HEAD)[A-Z]+$/.test(x)) return true;
-    if (/^(-d|--data.*|-F|--form|--json|-T|--upload-file|--post-data|--post-file|--method=(?!GET|HEAD).*)$/.test(x)) return true;
-    if (seg.cmd !== "curl" && seg.cmd !== "wget" && /^(POST|PUT|PATCH|DELETE)$/.test(x)) return true;
-  }
-  return false;
-}
-
-const TERRAFORM_RISKY = new Set(["apply", "destroy", "import", "taint"]);
+const INFRA = {
+  terraform: /^(apply|destroy|import|taint|untaint|force-unlock)$/,
+  tofu: /^(apply|destroy|import|taint|untaint|force-unlock)$/,
+  terragrunt: /^(apply|destroy|import|taint|untaint|force-unlock|run-all)$/,
+  pulumi: /^(up|update|destroy|refresh|import|cancel)$/,
+  cdk: /^(deploy|destroy)$/,
+  serverless: /^(deploy|remove|rollback)$/,
+  sls: /^(deploy|remove|rollback)$/,
+};
+const INFRA_PAIRS = /\b(state (rm|mv|push|replace-provider)|workspace delete|stack rm|state delete|run-all (apply|destroy))\b/;
+const KUBECTL_RISKY = new Set(["delete", "apply", "replace", "patch", "scale", "drain", "cordon", "uncordon", "edit", "set", "create",
+  "run", "exec", "label", "annotate", "taint", "cp", "expose", "autoscale"]);
+const KUBECTL_VALUE_OPTS = /^(-n|--namespace|--context|--kubeconfig|-l|--selector|-c|--container|-f|--filename|-o|--output|--cluster|--user|-s|--server)$/;
 const HELM_RISKY = new Set(["install", "upgrade", "uninstall", "delete", "rollback"]);
-const KUBECTL_RISKY = new Set(["delete", "apply", "replace", "patch", "scale", "drain", "cordon", "rollout", "edit", "set"]);
-
-// Commands whose text is not checked for prod markers: they read, edit local
-// files, or talk to git/GitHub. aws is covered by its own profile rule.
+const NET_CMDS = new Set([...HTTP_CLIENTS, "ssh", "scp", "sftp", "rsync", "mosh", "nc", "telnet"]);
+const DB_CLIENTS = new Set(["psql", "pg_dump", "pg_restore", "pg_dumpall", "mysql", "mysqldump", "mariadb", "mongo", "mongosh",
+  "mongodump", "mongorestore", "redis-cli", "sqlcmd", "clickhouse-client", "cqlsh", "dropdb", "createdb", "bq", "cockroach"]);
+const BUILD_TOOLS = new Set(["eslint", "cargo", "vite", "webpack", "next", "tsc", "rollup", "esbuild", "parcel", "babel", "go",
+  "gradle", "gradlew", "mvn", "prettier", "stylelint", "nx", "turbo", "astro", "nuxt", "ng", "swc"]);
+const DEPLOYISH = new Set(["ssh", "scp", "rsync", "sftp", "kubectl", "helm", "helmfile", "terraform", "tofu", "terragrunt", "pulumi",
+  "cdk", "serverless", "sls", "vercel", "netlify", "fly", "flyctl", "heroku", "gcloud", "az", "doctl", "ansible", "ansible-playbook",
+  "kamal", "cap", "fab", "eb", "copilot", "railway", "render", "wrangler", "firebase", "supabase", "docker", "docker-compose", "podman"]);
+const ACTION_WORD = /deploy|release|migrat|publish|rollout|ship|promote|provision|seed|drop|destroy|teardown|restore/i;
 const NO_MARKER_CHECK = new Set([
   "cat", "less", "more", "head", "tail", "grep", "egrep", "rg", "ag", "ls", "find", "fd", "tree",
   "echo", "printf", "cd", "pwd", "which", "type", "wc", "sort", "uniq", "diff", "jq", "yq",
@@ -266,53 +291,65 @@ const NO_MARKER_CHECK = new Set([
   "ln", "chmod", "stat", "file", "du", "df", "ps", "kill", "sleep", "true", "false", "test", "[",
   "aws", "export", "source", ".", "set", "unset", "read", "tee", "xxd", "base64", "date",
 ]);
-
-const ENV_FLAG = /env|stage|profile|context|cluster|namespace|host|url|endpoint|server|settings|dbname|database|uri|dsn/i;
-const DB_CLIENTS = new Set(["psql", "pg_dump", "pg_restore", "pg_dumpall", "mysql", "mysqldump", "mariadb", "mongo", "mongosh",
-  "mongodump", "mongorestore", "redis-cli", "sqlcmd", "clickhouse-client", "cqlsh", "dropdb", "createdb"]);
+const ENV_FLAG = /^(env|environment|stage|profile|context|kube-?context|kubeconfig|cluster|namespace|host|url|endpoint|server|settings|dbname|database|uri|dsn|target|app|project|workspace|account|subscription|tenant|site|e|E)$|env$|host$|url$/i;
 const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
+const HOSTISH = /^(?:[\w.+-]+@)?([a-z0-9-]+(?:\.[a-z0-9-]+)+|[a-z0-9-]+(?=:[/~]|:\d))(?::\d+)?(?:[/:]|$)/i;
 
-function markerHit(text, cfg) {
-  for (const src of cfg.prodMarkers) {
-    try {
-      const m = new RegExp(src, "i").exec(text);
-      if (m) return m[0];
-    } catch {
-      // a broken regex in the config is skipped, not fatal
-    }
-  }
-  return null;
+function packageInstall(seg) {
+  return ["npm", "yarn", "pnpm", "bun"].includes(seg.cmd) && ["install", "i", "ci", "add"].includes(seg.args[0]);
 }
 
-/** Prod markers in what picks an environment: env values, URLs, --env-like flags, a bare `prod` argument. */
-export function prodTargetHit(seg, cfg) {
+/** Prod markers where an environment is picked: env values, hosts, env-like flags, deploy arguments. */
+export function prodTargetHit(seg, cfg, shellEnv = {}) {
   const lower = seg.text.toLowerCase();
   const host = cfg.prodHosts.find((h) => lower.includes(h.toLowerCase()));
   if (host) return host;
-  const values = Object.entries(seg.env).filter(([k]) => k !== "NODE_ENV").map(([, v]) => v);
+  if (BUILD_TOOLS.has(seg.cmd) || packageInstall(seg)) return null;
+  const values = [...Object.entries(seg.env), ...Object.entries(shellEnv)]
+    .filter(([k]) => k !== "NODE_ENV" && !k.startsWith("AWS_") && !k.startsWith("__")).map(([, v]) => v);
+  const deployish = DEPLOYISH.has(seg.cmd) || DB_CLIENTS.has(seg.cmd) || ACTION_WORD.test(seg.cmd) || seg.args.some((a) => ACTION_WORD.test(a));
   const { args } = seg;
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     const flag = /^--?([A-Za-z][\w-]*)(?:=(.*))?$/.exec(a);
     if (flag) {
+      const named = a.startsWith("--") ? markerHit(flag[1], cfg) : null;
+      if (named) return named;
       if (ENV_FLAG.test(flag[1])) {
-        if (flag[2] !== undefined) values.push(flag[2]);
-        else if (args[i + 1] !== undefined) values.push(args[i + 1]);
+        const v = flag[2] ?? args[i + 1];
+        if (v !== undefined && !/^NODE_ENV=/.test(v)) values.push(v);
       }
     } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(a)) {
-      values.push(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(a)[1]);
+      values.push(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/?#]*)/i.exec(a)[1]);
     } else if (ASSIGNMENT.test(a)) {
-      values.push(ASSIGNMENT.exec(a)[2]);
-    } else if (!(args[i - 1] ?? "").startsWith("-")) {
+      if (!/^NODE_ENV=/.test(a)) values.push(ASSIGNMENT.exec(a)[2]);
+    } else if (NET_CMDS.has(seg.cmd) && HOSTISH.test(a)) {
+      values.push(HOSTISH.exec(a)[1]);
+    } else if (deployish && !(args[i - 1] ?? "").startsWith("-")) {
       const hit = markerHit(a, cfg);
-      if (hit && hit.length === a.length) return hit;
+      if (hit) return hit;
     }
   }
   for (const v of values) {
-    const hit = markerHit(v, cfg);
+    const hit = markerHit(String(v), cfg);
     if (hit) return hit;
   }
   return null;
+}
+
+function kubeRule(seg, ctx) {
+  const words = seg.args.filter((a, i) => !a.startsWith("-") && !KUBECTL_VALUE_OPTS.test(seg.args[i - 1] ?? ""));
+  let verb = null;
+  if (seg.cmd === "kubectl" && words[0] === "rollout") verb = /^(restart|undo|pause|resume)$/.test(words[1] ?? "") ? `rollout ${words[1]}` : null;
+  else if (seg.cmd === "kubectl") verb = KUBECTL_RISKY.has(words[0]) ? words[0] : null;
+  else verb = HELM_RISKY.has(words[0]) ? words[0] : null;
+  if (!verb || seg.args.some((a) => /^--dry-run/.test(a))) return allow;
+  const explicit = seg.args.some((a) => /^--(context|kube-context|kubeconfig)(=|$)/.test(a));
+  const kubeEnv = ctx.shellEnv?.KUBECONFIG ?? seg.env.KUBECONFIG;
+  const marker = prodMarkerHit(seg.text, ctx.config)
+    ?? (kubeEnv ? prodMarkerHit(kubeEnv, ctx.config) : null)
+    ?? (explicit ? null : markerHit(ctx.shellEnv?.__kubeContext ?? ctx.kubeContext ?? "", ctx.config));
+  return marker ? ask(`${seg.cmd} ${verb}`, `changes a Kubernetes cluster that looks like production (${marker})`) : allow;
 }
 
 function segmentRule(seg, ctx) {
@@ -321,37 +358,49 @@ function segmentRule(seg, ctx) {
   if (cmd === "git") return gitRule(seg, ctx);
   if (cmd === "rm") return rmRule(seg, ctx);
   if (cmd === "aws") return awsRule(seg, ctx);
-  if (cmd === "terraform") {
-    const sub = args.find((a) => TERRAFORM_RISKY.has(a));
-    return sub ? ask(`terraform ${sub}`, "changes real cloud infrastructure") : allow;
+  if (INFRA[cmd]) {
+    const words = args.filter((a) => !a.startsWith("-"));
+    const joined = words.join(" ");
+    if (words[0] === "run-all" && !/^run-all (apply|destroy)/.test(joined)) return allow;
+    if (INFRA[cmd].test(words[0] ?? "") || INFRA_PAIRS.test(joined)) {
+      return ask(`${cmd} ${words.slice(0, 2).join(" ")}`, "changes real cloud infrastructure");
+    }
+    return allow;
   }
-  if (cmd === "kubectl" || cmd === "helm") {
-    const verb = args.find((a) => (cmd === "kubectl" ? KUBECTL_RISKY : HELM_RISKY).has(a));
-    if (!verb) return allow;
-    const explicit = args.some((a) => /^--(context|kube-context)(=|$)/.test(a));
-    const marker = prodMarkerHit(seg.text, ctx.config) ?? (explicit ? null : markerHit(ctx.kubeContext ?? "", ctx.config));
-    return marker ? ask(`${cmd} ${verb}`, `changes a Kubernetes cluster that looks like production (${marker})`) : allow;
+  if (cmd === "helmfile") {
+    const marker = prodTargetHit(seg, ctx.config, ctx.shellEnv);
+    const changes = args.some((a) => /^(apply|sync|destroy|delete)$/.test(a));
+    return marker && changes ? ask(`helmfile … ${marker}`, `changes a Kubernetes cluster that looks like production (${marker})`) : allow;
   }
+  if (cmd === "kubectl" || cmd === "helm") return kubeRule(seg, ctx);
   if (cmd === "find") {
     const firstExpr = args.findIndex((a) => a.startsWith("-") || a === "(" || a === "!");
     const roots = firstExpr === -1 ? args : args.slice(0, firstExpr);
-    if (args.includes("-delete") && roots.some(isCatastrophicRmTarget)) return deny(`find ${roots.join(" ")} -delete`, "deletes from the root or home directory");
+    if (args.includes("-delete") && roots.some(isCatastrophicRmTarget)) {
+      return deny(`find ${roots.join(" ")} -delete`, "deletes from the root or home directory");
+    }
     if (args.includes("-delete") && roots.some((r) => r === "/" || /^\/(Users|home|etc|usr|var|System|Library)\/?$/.test(r))) {
       return ask(`find ${roots.join(" ")} -delete`, "deletes files across a system directory");
     }
   }
   if (DB_CLIENTS.has(cmd)) {
-    const marker = prodMarkerHit(seg.text, ctx.config);
+    const marker = prodTargetHit(seg, ctx.config, ctx.shellEnv) ?? prodMarkerHit(seg.text, ctx.config);
     return marker ? ask(`${cmd} … ${marker}`, `runs against a database that looks like production (found "${marker}")`) : allow;
   }
   if (NO_MARKER_CHECK.has(cmd)) return allow;
-  const marker = prodTargetHit(seg, ctx.config);
+  const marker = prodTargetHit(seg, ctx.config, ctx.shellEnv);
   if (!marker) return allow;
-  if (HTTP_CLIENTS.has(cmd) && !httpIsMutating(seg)) return allow; // reading from prod is fine
+  if (HTTP_CLIENTS.has(cmd) && !httpRequest(seg).writes) return allow;
   return ask(`${cmd} … ${marker}`, `seems to target a production environment (found "${marker}")`);
 }
 
 const RANK = { allow: 0, ask: 1, deny: 2 };
+
+function leavesSessionDir(target, cwd) {
+  if (!target || target === "." || target === "-") return false;
+  if (/^(~|\$HOME|\.\.)/.test(target)) return true;
+  return target.startsWith("/") && !(cwd && (target === cwd || target.startsWith(`${cwd}/`)));
+}
 
 /**
  * Classifies a Bash command.
@@ -360,7 +409,10 @@ const RANK = { allow: 0, ask: 1, deny: 2 };
  */
 export function classify(command, ctx) {
   const shellEnv = {};
-  const full = { config: DEFAULT_CONFIG, envAwsProfile: null, currentBranch: null, cwd: null, kubeContext: null, ...ctx, shellEnv };
+  const full = {
+    config: DEFAULT_CONFIG, envAwsProfile: null, currentBranch: null, cwd: null, kubeContext: null,
+    ...ctx, shellEnv, cdAway: false,
+  };
   let worst = allow;
   for (const seg of segments(String(command ?? ""))) {
     if (seg.cmd === "") Object.assign(shellEnv, seg.env);
@@ -370,6 +422,10 @@ export function classify(command, ctx) {
     if (seg.cmd === "unset") {
       for (const name of seg.args) delete shellEnv[name];
     }
+    if (seg.cmd === "cd" || seg.cmd === "pushd") full.cdAway = full.cdAway || leavesSessionDir(seg.args[0] ?? "~", full.cwd);
+    if (seg.cmd === "kubectl" && seg.args[0] === "config" && seg.args[1] === "use-context" && seg.args[2]) {
+      shellEnv.__kubeContext = seg.args[2];
+    }
     const r = segmentRule(seg, full);
     if (RANK[r.action] > RANK[worst.action]) worst = r;
     if (worst.action === "deny") break;
@@ -377,13 +433,12 @@ export function classify(command, ctx) {
   return worst;
 }
 
-/** True when a kubectl/helm change has no explicit context, so the current kube context decides. */
-export function needsKubeContext(command) {
-  return segments(String(command ?? "")).some((s) => (s.cmd === "kubectl" && s.args.some((a) => KUBECTL_RISKY.has(a)))
-    || (s.cmd === "helm" && s.args.some((a) => HELM_RISKY.has(a))));
+/** True when the command may push, so the current branch is needed to judge it. */
+export function needsCurrentBranch(command) {
+  return /\bgit\b/.test(command) && /\bpush\b/.test(command);
 }
 
-/** True when the command may force-push and so needs the current branch to judge. */
-export function needsCurrentBranch(command) {
-  return /\bgit\b[^\n;&|]*\bpush\b/.test(command) && /(\s-[a-zA-Z]*f|--force|\s\+)/.test(command);
+/** True when a kubectl or helm call is in the command, so the current kube context may decide. */
+export function needsKubeContext(command) {
+  return segments(String(command ?? "")).some((s) => s.cmd === "kubectl" || s.cmd === "helm");
 }

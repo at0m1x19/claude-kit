@@ -132,7 +132,7 @@ async function ensureConfig($) {
     return;
   }
   const home = await $.env.get("HOME");
-  const path = `${home ?? ""}/.claude/claude-kit.json`;
+  const path = `${(await $.env.get("CLAUDE_CONFIG_DIR")) ?? `${home ?? ""}/.claude`}/claude-kit.json`;
   let raw = null;
   try {
     if (await $.fs.exists(path)) {

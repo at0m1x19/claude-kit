@@ -37,7 +37,8 @@ async function where($) {
 
 async function readConfig($) {
   try {
-    return JSON.parse(await $.fs.read(`${(await $.env.get("HOME")) ?? ""}/.claude/claude-kit.json`));
+    const dir = (await $.env.get("CLAUDE_CONFIG_DIR")) ?? `${(await $.env.get("HOME")) ?? ""}/.claude`;
+    return JSON.parse(await $.fs.read(`${dir}/claude-kit.json`));
   } catch {
     return null;
   }

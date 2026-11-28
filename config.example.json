@@ -1,13 +1,14 @@
 {
   "prodAwsProfiles": ["prod", "production", "prd"],
-  "prodMarkers": ["\\b(prod|production|prd)\\b"],
+  "prodMarkers": ["(?<![a-z0-9])(prod|production|prd)(?![a-z0-9])"],
   "prodHosts": [],
   "protectedBranches": ["main", "master", "develop", "release/*"],
   "safeRmPaths": [
     "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
     ".ruff_cache", ".tox", "dist", "build", "coverage", "htmlcov", ".coverage",
     "allure-results", "allure-report", "test-results", "playwright-report",
-    "screenshots", "videos", "traces", "reports", ".claude/worktrees", "/tmp"
+    "screenshots", "videos", "traces", "reports", ".claude/worktrees", "/tmp",
+    ".next", ".nuxt", ".turbo", ".cache", ".parcel-cache", "target", "tmp", "/private/tmp", "/var/folders", "$TMPDIR"
   ],
   "doneNotify": { "afterSeconds": 30 },
   "autoFormat": { "format": true, "commentRules": true }

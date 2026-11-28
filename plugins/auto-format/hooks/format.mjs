@@ -58,7 +58,8 @@ function failOpen($, e, next) {
 
 async function config($) {
   if (settings) return settings;
-  const raw = await readOr($, `${(await $.env.get("HOME")) ?? ""}/.claude/claude-kit.json`, "{}");
+  const dir = (await $.env.get("CLAUDE_CONFIG_DIR")) ?? `${(await $.env.get("HOME")) ?? ""}/.claude`;
+  const raw = await readOr($, `${dir}/claude-kit.json`, "{}");
   let section = {};
   try {
     section = JSON.parse(raw).autoFormat ?? {};
@@ -81,11 +82,12 @@ async function formatFile($, file) {
   const tool = formatterFor(file);
   if (!tool) return null;
   const dir = file.slice(0, file.lastIndexOf("/")) || "/";
-  const bin = await formatterIn($, dir, tool);
-  if (!bin) return null;
+  const found = await formatterIn($, dir, tool);
+  if (!found) return null;
+  const { bin, root } = found;
   const before = await readOr($, file, "");
   const argv = tool === "ruff" ? [bin, "format", "--quiet", file] : [bin, "--write", "--log-level", "warn", file];
-  const run = await $.process.run(argv, { cwd: dir, timeoutMs: 20000 });
+  const run = await $.process.run(argv, { cwd: root, timeoutMs: 20000 });
   if (run.exitCode !== 0) return null;
   const after = await readOr($, file, before);
   if (after === before) return null;
@@ -98,7 +100,8 @@ async function formatterIn($, dir, tool) {
   let found = null;
   for (let d = dir, depth = 0; d && depth < 20; depth += 1) {
     if (await hasConfig($, d, tool)) {
-      found = await binary($, d, tool);
+      const bin = await binary($, d, tool);
+      found = bin ? { bin, root: d } : null;
       break;
     }
     if (d === "/") break;

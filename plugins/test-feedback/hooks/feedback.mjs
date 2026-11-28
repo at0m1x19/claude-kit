@@ -13,7 +13,7 @@ export function register(on) {
     if (ran.deny !== undefined || !isTestCommand(e.command)) return ran;
     const output = ran.isError ? String(ran.text ?? ran.result ?? "") : `${ran.result?.stdout ?? ""}${ran.result?.stderr ? `\n${ran.result.stderr}` : ""}`;
     if (output.split("\n").length <= LONG_OUTPUT_LINES) return ran;
-    const logPath = `${(await $.env.get("TMPDIR")) ?? "/tmp/"}claude-kit/test-output-${Date.now()}.log`.replace(/\/{2,}/g, "/");
+    const logPath = `${(await $.env.get("TMPDIR")) ?? "/tmp"}/claude-kit/test-output-${Date.now()}.log`.replace(/\/{2,}/g, "/");
     await $.fs.write(logPath, output);
     const short = condense(output, logPath);
     if (short === null) return ran;

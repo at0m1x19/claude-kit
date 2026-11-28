@@ -55,3 +55,12 @@ test("more runners, and mentions of a runner are not runs", async () => {
     expect(`${c} → ${isTestCommand(c)}`).toBe(`${c} → false`);
   }
 });
+
+test("fable review: quoted text and heredocs are not test runs; more runners", async () => {
+  for (const c of ["git commit -m 'fix; npm test passes'", "make testdata", "tox -e docs", "nox -s lint", "yarn test-utils build", "cat <<EOF > s.sh\nnpm test\nEOF"]) {
+    expect(`${JSON.stringify(c)} → ${isTestCommand(c)}`).toBe(`${JSON.stringify(c)} → false`);
+  }
+  for (const c of ["bundle exec rspec", "node --test", "rake test", "python manage.py test", "docker compose run app pytest"]) {
+    expect(`${c} → ${isTestCommand(c)}`).toBe(`${c} → true`);
+  }
+});

@@ -1,101 +1,220 @@
-import { segments, splitCommand, stripHeredocs } from "./shell.mjs";
+import { gitSubcommand, HTTP_CLIENTS, httpRequest, segments } from "./shell.mjs";
 
 const TEMPLATE_SUFFIX = /\.(example|sample|template|dist|defaults?)$/i;
 const SECRET_NAMES = new Set([
   ".netrc", ".pgpass", ".git-credentials", ".pypirc", "credentials.json", "credentials", ".envrc", ".vault-token",
-  ".htpasswd", ".boto", ".s3cfg", ".dockercfg", "application_default_credentials.json",
-  "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+  ".htpasswd", ".boto", ".s3cfg", ".dockercfg", "application_default_credentials.json", ".npmrc", ".credentials.json",
+  "credentials.tfrc.json", ".zsh_history", ".bash_history", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
 ]);
 const SSH_PUBLIC = new Set(["known_hosts", "known_hosts.old", "config", "authorized_keys"]);
-const HOME_SECRETS = [/\/\.aws\/credentials$/, /\/\.config\/gh\/hosts\.yml$/, /\/\.docker\/config\.json$/, /\/\.kube\/config$/, /\/\.npmrc$/, /\/\.config\/gcloud\/.*\.json$/];
+const HOME_SECRETS = [/\/\.aws\/credentials$/, /\/\.config\/gh\/hosts\.yml$/, /\/\.docker\/config\.json$/, /\/\.kube\/config$/,
+  /\/\.config\/gcloud\/.*\.json$/];
+const GLOB_SAMPLES = [".env", ".env.local", ".envrc", "id_rsa", "id_ed25519", "credentials", "credentials.json", "server.key",
+  "private.pem", "terraform.tfvars", "secrets.yaml", ".netrc", ".pgpass", "config", "hosts.yml", "config.json", "service-account.json"];
+const PUBLIC_PEM = /(cert|^ca[._-]|^ca$|chain|bundle|crt|pub)/i;
 
-/** True for a path whose file is likely to hold credentials. */
-export function isSecretPath(path, home = "") {
-  let p = String(path ?? "").trim();
-  if (!p || /[*?[\]]/.test(p) || p.startsWith("!")) return false;
-  if (home) p = p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
-  const base = p.split("/").pop();
+function expandBraces(p) {
+  const m = /\{([^{}]*,[^{}]*)\}/.exec(p);
+  if (!m) return [p];
+  return m[1].split(",").flatMap((alt) => expandBraces(p.slice(0, m.index) + alt + p.slice(m.index + m[0].length)));
+}
+
+function globRegex(glob) {
+  const body = glob.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${body}$`, "i");
+}
+
+function plainSecretPath(p, home) {
+  const lower = p.toLowerCase();
+  const base = lower.split("/").pop();
   if (TEMPLATE_SUFFIX.test(base) || base.endsWith(".pub")) return false;
   if (/^\.env(\..+)?$/.test(base) || /\.env$/.test(base)) return true;
-  if (/\.(pem|key|p12|pfx|jks|keystore|tfvars|tfstate)$/i.test(base)) return true;
-  if (/^secrets?\.(ya?ml|json|toml|env|ini)$/i.test(base)) return true;
-  if (/^service[-_]?account.*\.json$/i.test(base)) return true;
+  if (/\.(key|p12|pfx|jks|keystore|tfstate|tfstate\.backup|tfvars|tfvars\.json)$/.test(base)) return true;
+  if (base.endsWith(".pem") && !PUBLIC_PEM.test(base)) return true;
+  if (/^secrets?\.(ya?ml|json|toml|env|ini)$/.test(base)) return true;
+  if (/^(service[-_]?account.*|client_secret.*)\.json$/.test(base)) return true;
   if (SECRET_NAMES.has(base) || /^id_(rsa|dsa|ecdsa|ed25519)(_\w+)?$/.test(base)) return true;
-  if (/(^|\/)\.ssh\//.test(p) && !SSH_PUBLIC.has(base)) return true;
-  const absolute = home && p.startsWith(`${home}/`) ? p : null;
+  if (/(^|\/)\.ssh\//.test(lower) && !SSH_PUBLIC.has(base)) return true;
+  const absolute = home && p.startsWith(`${home}/`) ? lower : null;
   return absolute !== null && HOME_SECRETS.some((re) => re.test(absolute));
 }
 
+/** True for a path whose file is likely to hold credentials; globs and {a,b} count when they can match one. */
+export function isSecretPath(path, home = "") {
+  let p = String(path ?? "").trim();
+  if (!p || p.startsWith("!")) return false;
+  if (home) p = p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
+  return expandBraces(p).some((one) => {
+    if (!/[*?[]/.test(one)) return plainSecretPath(one, home);
+    const cut = one.lastIndexOf("/");
+    const dir = cut === -1 ? "" : one.slice(0, cut + 1);
+    const pattern = globRegex(one.slice(cut + 1));
+    if (/[*?[]/.test(dir)) return /\.ssh|\.aws|\.kube|\.gnupg/.test(dir);
+    return GLOB_SAMPLES.some((name) => pattern.test(name) && plainSecretPath(dir + name, home));
+  });
+}
+
 const PATH_SAFE_CMDS = new Set(["ls", "stat", "test", "[", "touch", "chmod", "chown", "mkdir", "rm", "mv", "cp", "source", ".",
-  "file", "wc", "du", "echo", "printf", "ssh", "scp", "sftp", "ssh-add", "ssh-keygen", "ssh-copy-id", "rsync", "docker", "docker-compose",
-  "podman", "terraform", "tofu", "direnv", "kubectl", "helm", "gpg", "age", "sops", "chezmoi", "realpath", "dirname", "basename"]);
+  "file", "wc", "du", "echo", "printf", "ssh", "scp", "sftp", "ssh-add", "ssh-keygen", "ssh-copy-id", "rsync", "docker",
+  "docker-compose", "podman", "terraform", "tofu", "direnv", "kubectl", "helm", "gpg", "age", "sops", "chezmoi", "realpath",
+  "dirname", "basename", "cd", "pushd", "find", "fd", "readlink", "ln", "unlink", "shred", "trash"]);
 const GIT_SHOWS = new Set(["add", "show", "cat-file", "diff", "log", "blame", "grep", "archive"]);
-const SKIP_NEXT = new Set(["-g", "--glob", "--iglob", "--exclude", "--include", "--exclude-dir", "-e", "--regexp", "-name", "-iname", "-path", "--cacert", "--capath", "-m", "--message"]);
-const SECRET_VAR = /^[A-Z0-9_]*(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*$/;
-const ENV_DUMP = /^\s*(env|printenv|export|export\s+-p|set|declare\s+-[a-zA-Z]*[px][a-zA-Z]*|typeset\s+-[a-zA-Z]*x[a-zA-Z]*)\s*$/;
+const GIT_NO_CONTENT = /^--(stat|name-only|name-status|numstat|shortstat|summary|dirstat.*)$/;
+const PATTERN_FIRST = new Set(["grep", "egrep", "fgrep", "rg", "ag", "ack", "sift"]);
+const SKIP_NEXT = new Set(["-g", "--glob", "--iglob", "--exclude", "--include", "--exclude-dir", "-e", "--regexp", "-name", "-iname",
+  "-path", "-ipath", "--cacert", "--capath", "-m", "--message", "-out", "--env-file", "-o", "--output"]);
+const SKIP_ATTACHED = /^--(exclude|include|glob|iglob|exclude-dir|env-file|output)=/;
+const INTERPRETERS = new Set(["python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "irb"]);
+const READERS = new Set(["cat", "head", "tail", "less", "more", "bat", "strings", "xxd", "od", "base64", "grep", "nl", "tac"]);
+const SECRET_PARTS = new Set(["SECRET", "SECRETS", "TOKEN", "PASSWORD", "PASSWD", "PASS", "APIKEY", "CREDENTIALS", "CREDS", "PAT",
+  "DSN", "PRIVATE", "AUTH"]);
+const NOT_SECRET_SUFFIX = new Set(["PATH", "FILE", "DIR", "NAME", "LENGTH", "SIZE", "COUNT", "TYPE", "ID", "HEADER", "MODE", "TTL", "EXPIRY"]);
+
+export function isSecretVar(name) {
+  const upper = String(name ?? "").toUpperCase();
+  if (upper === "PWD" || upper === "OLDPWD") return false;
+  const parts = upper.split("_").filter(Boolean);
+  if (parts.length === 0 || NOT_SECRET_SUFFIX.has(parts[parts.length - 1])) return false;
+  if (/^(DATABASE|DB|REDIS|MONGO|POSTGRES|MYSQL|AMQP|BROKER)_?(URL|URI)$|CONNECTION_STRING$/.test(upper)) return true;
+  if (parts.some((p) => SECRET_PARTS.has(p))) return true;
+  return parts[parts.length - 1] === "KEY" && parts.length > 1;
+}
 
 function readsPaths(seg) {
   if (seg.cmd === "git") {
-    const sub = seg.args.find((a) => !a.startsWith("-"));
-    return GIT_SHOWS.has(sub);
+    const { sub, rest } = gitSubcommand(seg.args);
+    return GIT_SHOWS.has(sub) && !rest.some((a) => GIT_NO_CONTENT.test(a));
   }
-  if (seg.cmd === "openssl") return !seg.args.includes("-noout") && !["x509", "req", "verify", "s_client", "crl"].includes(seg.args[0]);
-  if (seg.cmd === "curl" || seg.cmd === "wget" || seg.cmd === "http" || seg.cmd === "xh") return null;
+  if (seg.cmd === "openssl") return !["x509", "req", "verify", "s_client", "crl", "genrsa", "genpkey", "rand", "dgst"].includes(seg.args[0]);
+  if (HTTP_CLIENTS.has(seg.cmd)) return null;
   return !PATH_SAFE_CMDS.has(seg.cmd);
+}
+
+function words(seg, valueOpts) {
+  return seg.args.filter((a, i) => !a.startsWith("-") && !valueOpts.test(seg.args[i - 1] ?? ""));
 }
 
 /** A command that prints a credential by design, or null. */
 function printsCredential(seg) {
   const [a = "", b = "", c = ""] = seg.args;
   const has = (...xs) => xs.some((x) => seg.args.includes(x));
+  const flagLetters = seg.args.filter((x) => /^-[a-zA-Z]+$/.test(x)).join("");
   if (seg.cmd === "gh" && a === "auth" && (b === "token" || (b === "status" && has("-t", "--show-token")))) return "gh auth token";
-  if (seg.cmd === "aws" && a === "configure" && (b === "export-credentials" || (b === "get" && /secret|token|key_id/i.test(c)))) return `aws configure ${b}`;
-  if (seg.cmd === "aws" && a === "sts" && /^get-(session-token|federation-token)$|^assume-role/.test(b)) return `aws sts ${b}`;
-  if (seg.cmd === "kubectl" && (a === "get" || a === "edit") && /^secrets?(\/|$)/.test(b) && (has("-o", "--output") || seg.args.some((x) => /^(-o|--output=)(yaml|json|jsonpath|go-template)/.test(x)) || a === "edit")) return "kubectl secret values";
+  if (seg.cmd === "git" && gitSubcommand(seg.args).sub === "credential" && gitSubcommand(seg.args).rest[0] === "fill") return "git credential fill";
+  if (seg.cmd === "aws") {
+    const [svc = "", op = ""] = words(seg, /^--(profile|region|output|query|endpoint-url|secret-id|name|names)$/);
+    if (svc === "configure" && (op === "export-credentials" || (op === "get" && /secret|token|key_id/i.test(c)))) return `aws configure ${op}`;
+    if (svc === "sts" && /^get-(session-token|federation-token)$|^assume-role/.test(op)) return `aws sts ${op}`;
+    if (svc === "secretsmanager" && /^(get-secret-value|batch-get-secret-value)$/.test(op)) return "aws secretsmanager value";
+    if (svc === "ssm" && /^get-parameters?(-by-path)?$/.test(op) && has("--with-decryption")) return "aws ssm decrypted parameter";
+    if (svc === "ecr" && op === "get-login-password") return "aws ecr login password";
+  }
+  if (seg.cmd === "kubectl") {
+    const kw = words(seg, /^(-n|--namespace|--context|--kubeconfig|-l|--selector|-o|--output)$/);
+    const output = seg.args.find((x, i) => /^(-o|--output)$/.test(seg.args[i - 1] ?? "")) ?? seg.args.find((x) => /^(-o|--output=)/.test(x))?.replace(/^(-o|--output=)/, "");
+    const values = /^(yaml|json|jsonpath|go-template)/.test(output ?? "");
+    if ((kw[0] === "get" && /(^|,)secrets?(\/|,|$)/.test(kw[1] ?? "") && values) || (kw[0] === "edit" && /^secrets?(\/|$)/.test(kw[1] ?? ""))) {
+      return "kubectl secret values";
+    }
+    if (kw[0] === "config" && kw[1] === "view" && has("--raw")) return "kubectl config view --raw";
+  }
   if (seg.cmd === "gcloud" && seg.args.some((x) => /^print-(access|identity)-token$/.test(x))) return "gcloud auth token";
+  if (seg.cmd === "gcloud" && a === "secrets" && b === "versions" && c === "access") return "gcloud secret value";
   if (seg.cmd === "az" && has("get-access-token")) return "az access token";
-  if (seg.cmd === "security" && /^find-(generic|internet)-password$/.test(a) && (has("-w", "-g"))) return "keychain password";
-  if (seg.cmd === "vault" && (["read", "kv"].includes(a)) && (a === "read" || b === "get")) return "vault secret";
+  if (seg.cmd === "az" && a === "keyvault" && b === "secret" && /^(show|download)$/.test(c)) return "az keyvault secret";
+  if (seg.cmd === "security" && /^find-(generic|internet)-password$/.test(a) && /[wg]/.test(flagLetters)) return "keychain password";
+  if (seg.cmd === "vault" && (a === "read" || (a === "kv" && b === "get"))) return "vault secret";
   if (seg.cmd === "op" && (a === "read" || (a === "item" && b === "get"))) return "1Password item";
-  if (seg.cmd === "pass" && (a === "show" || (a && !a.startsWith("-") && !["ls", "list", "find", "search", "init", "insert", "edit", "generate", "rm", "mv", "cp", "git"].includes(a)))) return "pass entry";
-  if (seg.cmd === "sops" && has("-d", "--decrypt")) return "sops --decrypt";
+  const passVerbs = ["ls", "list", "find", "search", "init", "insert", "edit", "generate", "rm", "mv", "cp", "git"];
+  if (seg.cmd === "pass" && (a === "show" || (a && !a.startsWith("-") && !passVerbs.includes(a)))) return "pass entry";
+  if (seg.cmd === "sops" && (has("-d", "--decrypt") || a === "decrypt")) return "sops decrypt";
   if (seg.cmd === "heroku" && a === "auth:token") return "heroku auth:token";
   if (seg.cmd === "doppler" && a === "secrets") return "doppler secrets";
+  if ((seg.cmd === "terraform" || seg.cmd === "tofu") && a === "output" && seg.args.some((x) => /^-(json|raw)/.test(x))) return "terraform output";
+  if ((seg.cmd === "terraform" || seg.cmd === "tofu") && a === "state" && b === "pull") return "terraform state pull";
+  if ((seg.cmd === "docker" && a === "compose" && b === "config") || (seg.cmd === "docker-compose" && a === "config")) return "docker compose config";
+  if ((seg.cmd === "docker" || seg.cmd === "podman") && a === "exec" && seg.args.slice(1).some((x) => x === "env" || x === "printenv")) return "container environment";
   return null;
 }
 
 function shownVars(text) {
   const found = [];
-  for (const m of text.matchAll(/\$\{(#?)([A-Za-z0-9_]+)([^}]*)\}|\$([A-Za-z0-9_]+)/g)) {
+  const expanded = text.replace(/'[^']*'/g, "");
+  for (const m of expanded.matchAll(/\$\{(#?)([A-Za-z0-9_]+)([^}]*)\}|\$([A-Za-z0-9_]+)/g)) {
     const name = m[2] ?? m[4];
     if (m[1] === "#" || /^:?[+?]/.test(m[3] ?? "")) continue;
-    if (SECRET_VAR.test(name)) found.push(`$${name}`);
+    if (isSecretVar(name)) found.push(`$${name}`);
   }
   return found;
 }
 
-/** What in a Bash command would show secrets: secret files it reads, credential printers, or environment dumps. */
+function redirectedToFile(seg) {
+  return seg.args.some((a, i) => (/^[0-9]*>>?$/.test(a) && seg.args[i + 1] && !seg.args[i + 1].startsWith("&"))
+    || /^[0-9]*>>?[^&>]/.test(a));
+}
+
+function isEnvDump(seg) {
+  const plain = seg.args.filter((a, i) => !/^[0-9]*[<>&]/.test(a) && !/^[0-9]*[<>]+&?$/.test(seg.args[i - 1] ?? ""));
+  if (seg.cmd === "env" || seg.cmd === "printenv") return plain.every((a) => a.startsWith("-"));
+  if (seg.cmd === "export") return plain.length === 0 || plain.every((a) => a === "-p");
+  if (seg.cmd === "set") return plain.length === 0;
+  if (seg.cmd === "declare" || seg.cmd === "typeset") return plain.length > 0 && plain.every((a) => /^-[a-zA-Z]*[px]/.test(a));
+  return false;
+}
+
+function scriptText(seg) {
+  if (!INTERPRETERS.has(seg.cmd)) return null;
+  const i = seg.args.findIndex((a) => /^(-c|-e|-p|-r|--eval|--print)$/.test(a));
+  return i === -1 ? null : seg.args[i + 1] ?? null;
+}
+
+function withoutCapturedSecrets(command) {
+  return String(command ?? "")
+    .replace(/[^|;&\n]+\|\s*(?=[^|;&\n]*--password-stdin)/g, "true | ")
+    .replace(/\b([A-Za-z_]\w*)=\$\((?:[^()]|\([^()]*\))*\)/g, "$1=captured");
+}
+
+/** What in a Bash command would show secrets: secret files it reads or sends, credential printers, or environment dumps. */
 export function bashExposure(command, home = "") {
   const found = [];
-  for (const raw of splitCommand(stripHeredocs(String(command ?? "")))) {
-    if (ENV_DUMP.test(raw)) found.push(`${raw.trim()} (prints every environment variable)`);
-  }
-  for (const seg of segments(String(command ?? ""))) {
+  let dir = "";
+  for (const seg of segments(withoutCapturedSecrets(command))) {
+    const at = (p) => (dir && !p.startsWith("/") && !p.startsWith("~") && !p.startsWith("$") ? `${dir}/${p}` : p);
+    if ((seg.cmd === "cd" || seg.cmd === "pushd") && seg.args[0]) dir = seg.args[0].startsWith("/") || seg.args[0].startsWith("~") ? seg.args[0] : at(seg.args[0]);
+    if (isEnvDump(seg)) found.push(`${[seg.cmd, ...seg.args].join(" ")} (prints every environment variable)`);
     const printed = printsCredential(seg);
     if (printed) found.push(printed);
-    const reads = readsPaths(seg);
-    seg.args.forEach((word, i) => {
-      if (SKIP_NEXT.has(seg.args[i - 1]) || /^--(exclude|include|glob|iglob|exclude-dir)=/.test(word)) return;
-      const sent = word.startsWith("@") || ["-T", "--upload-file", "--data-binary", "--post-file", "--body-file"].includes(seg.args[i - 1]);
-      if (reads === false || (reads === null && !sent)) return;
-      const target = word.replace(/^[<>]+/, "").replace(/^--?[\w-]+=/, "").replace(/^@/, "");
-      if (isSecretPath(target, home)) found.push(target);
-    });
-    for (const m of seg.text.matchAll(/(^|\s)<\s*(\S+)/g)) {
-      if (isSecretPath(m[2], home) && !found.includes(m[2])) found.push(m[2]);
+    if (HTTP_CLIENTS.has(seg.cmd)) {
+      for (const f of httpRequest(seg).files) if (isSecretPath(at(f), home)) found.push(f);
     }
-    if (seg.cmd === "printenv") seg.args.filter((a) => SECRET_VAR.test(a)).forEach((a) => found.push(`$${a}`));
-    if (seg.cmd === "echo" || seg.cmd === "printf") found.push(...shownVars(seg.text));
+    const script = scriptText(seg);
+    if (script) {
+      for (const m of script.matchAll(/(["'])([^"'\n]+)\1/g)) if (isSecretPath(at(m[2]), home)) found.push(m[2]);
+      for (const m of script.matchAll(/process\.env\.([A-Za-z_]\w*)|environ(?:\.get)?\(?\[?\s*["']([A-Za-z_]\w*)/g)) {
+        if (isSecretVar(m[1] ?? m[2])) found.push(`$${m[1] ?? m[2]}`);
+      }
+    }
+    if (seg.cmd === "find" && seg.args.some((a, i) => /^-(exec|execdir|ok)$/.test(a) && READERS.has((seg.args[i + 1] ?? "").split("/").pop()))) {
+      seg.args.forEach((a, i) => {
+        if (/^-(name|iname|path|ipath)$/.test(seg.args[i - 1] ?? "") && isSecretPath(a, home)) found.push(a);
+      });
+    }
+    const reads = readsPaths(seg);
+    const patternAt = PATTERN_FIRST.has(seg.cmd) && !seg.args.some((a) => /^(-e|-f|--regexp|--file)$/.test(a))
+      ? seg.args.findIndex((a, i) => !a.startsWith("-") && !SKIP_NEXT.has(seg.args[i - 1] ?? "")) : -1;
+    if (reads) {
+      seg.args.forEach((word, i) => {
+        if (i === patternAt || SKIP_NEXT.has(seg.args[i - 1]) || SKIP_ATTACHED.test(word) || word === "-") return;
+        const target = word.replace(/^[0-9]*[<>]+/, "").replace(/^--?[\w-]+=/, "").replace(/^@/, "");
+        if (target && isSecretPath(at(target), home)) found.push(target);
+      });
+    }
+    for (const m of seg.text.matchAll(/(?<![<0-9&])<(?![<(&])\s*([^\s;|&<>]+)/g)) {
+      if (isSecretPath(at(m[1]), home) && !found.includes(m[1])) found.push(m[1]);
+    }
+    if (seg.cmd === "printenv") seg.args.filter((a) => isSecretVar(a)).forEach((a) => found.push(`$${a}`));
+    const hereString = seg.args.includes("<<<");
+    if ((seg.cmd === "echo" || seg.cmd === "printf" || hereString) && !redirectedToFile(seg)) found.push(...shownVars(seg.text));
   }
   return [...new Set(found)];
 }
@@ -103,7 +222,7 @@ export function bashExposure(command, home = "") {
 const TOKENS = [
   ["GitHub token", /\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})/],
   ["Anthropic API key", /\bsk-ant-[A-Za-z0-9_-]{20,}/],
-  ["OpenAI-style API key", /\bsk-(proj-)?[A-Za-z0-9_-]{32,}/],
+  ["OpenAI-style API key", /\bsk-(proj-)?(?=[A-Za-z0-9_-]*[0-9][A-Za-z0-9_-]*[0-9][A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{32,}/],
   ["AWS access key id", /\b(AKIA|ASIA)(?![0-9A-Z]{9}EXAMPLE\b)[0-9A-Z]{16}\b/],
   ["Slack token", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
   ["private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],

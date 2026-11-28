@@ -17,53 +17,99 @@ export function formatterFor(path) {
   return null;
 }
 
-const DIRECTIVE = /^(#!|#\s*-\*-|#\s*(noqa|type:|pragma|fmt:|pylint:|mypy:|ruff:|isort:|shellcheck|nosec)|\/\/\s*(@ts-|eslint|prettier-ignore|biome-ignore|go:|nolint|#region|#endregion|swiftlint|\/\s*<reference)|\/\*\s*(eslint|global|istanbul|webpack|@vite|prettier-ignore))/i;
+const DIRECTIVE = /^(#!|#\s*-\*-|#\s*(syntax|escape|check)=|#\s*(noqa|type:|pragma|fmt:|pylint:|mypy:|ruff:|isort:|shellcheck|nosec)|\/\/\s*(@ts-|eslint|prettier-ignore|biome-ignore|go:|nolint|#region|#endregion|swiftlint|\/\s*<reference)|\/\*\s*(eslint|global|istanbul|webpack|@vite|prettier-ignore))/i;
 
 function stripMarkers(t) {
   return t.replace(/^(\/\/+|\/\*+|\*+)\s?/, "").replace(/\*+\/$/, "").trim();
 }
 
 const TRIPLE = ['"""', "'''"];
+const SHELLISH = new Set(["sh", "bash", "zsh"]);
+const CONFIGISH = new Set(["yaml", "yml", "toml", "ini", "conf", "cfg"]);
+
+function withoutStrings(t) {
+  return t.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""');
+}
+
+function unescapedBackticks(t) {
+  return (t.replace(/\\./g, "").match(/`/g) ?? []).length;
+}
 
 /** For each line, the text of a whole-line comment, or null for code, strings and tool directives. */
 function lineComments(lines, style, e) {
   const out = [];
+  const closesLater = new Array(lines.length).fill(false);
+  for (let i = lines.length - 1, open = false; i >= 0; i -= 1) {
+    if (lines[i].includes("*/")) open = true;
+    if (/\/\*/.test(withoutStrings(lines[i]))) open = false;
+    closesLater[i] = open;
+  }
   let inBlock = false;
   let inString = null;
-  for (const line of lines) {
+  let inTemplate = false;
+  let heredoc = null;
+  let blockIndent = -1;
+  lines.forEach((line, i) => {
     const t = line.trim();
     if (style === "hash") {
+      if (heredoc) {
+        if (t === heredoc) heredoc = null;
+        out.push(null);
+        return;
+      }
       if (inString) {
         if ((t.split(inString).length - 1) % 2 === 1) inString = null;
         out.push(null);
-        continue;
+        return;
       }
-      const isComment = t.startsWith("#") && !DIRECTIVE.test(t);
+      const indent = line.length - line.trimStart().length;
+      if (blockIndent >= 0) {
+        if (t === "" || indent > blockIndent) {
+          out.push(null);
+          return;
+        }
+        blockIndent = -1;
+      }
+      const commentedConfig = CONFIGISH.has(e) && /^#\s*[\w.-]+\s*[:=]/.test(t);
+      const isComment = t.startsWith("#") && !DIRECTIVE.test(t) && !commentedConfig;
       out.push(isComment ? t.replace(/^#+\s?/, "") : null);
-      if (!isComment && (e === "py" || e === "pyi")) {
+      if (isComment) return;
+      if (e === "py" || e === "pyi") {
         for (const q of TRIPLE) {
           if ((t.split(q).length - 1) % 2 === 1) inString = q;
         }
       }
-      continue;
+      if (SHELLISH.has(e)) {
+        const doc = /<<-?\s*['"]?([A-Za-z_]\w*)['"]?/.exec(withoutStrings(t).includes("<<") ? t : "");
+        if (doc) heredoc = doc[1];
+      }
+      if ((e === "yaml" || e === "yml") && /:\s*[|>][-+0-9]*\s*$/.test(t)) blockIndent = indent;
+      return;
+    }
+    if (inTemplate) {
+      if (unescapedBackticks(t) % 2 === 1) inTemplate = false;
+      out.push(null);
+      return;
     }
     if (inBlock) {
       if (t.includes("*/")) inBlock = false;
       out.push(DIRECTIVE.test(t) ? null : stripMarkers(t));
-      continue;
+      return;
     }
     if (t.startsWith("/*")) {
       inBlock = !t.includes("*/", 2);
       out.push(DIRECTIVE.test(t) ? null : stripMarkers(t));
-      continue;
+      return;
     }
-    if (t.startsWith("//") || /^\*(\s|\/|$)/.test(t)) {
+    if (t.startsWith("//") || (/^\*(\s|\/|$)/.test(t) && closesLater[i])) {
       out.push(DIRECTIVE.test(t) ? null : stripMarkers(t));
-      continue;
+      return;
     }
-    if (/\/\*(?!.*\*\/)/.test(t)) inBlock = true;
+    const code = withoutStrings(t);
+    if (/\/\*(?!.*\*\/)/.test(code)) inBlock = true;
+    if (unescapedBackticks(t) % 2 === 1) inTemplate = true;
     out.push(null);
-  }
+  });
   return out;
 }
 

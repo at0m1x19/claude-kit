@@ -9,7 +9,7 @@
 # prod AWS profile red.
 
 input=$(cat)
-CONFIG="${CLAUDE_KIT_CONFIG:-$HOME/.claude/claude-kit.json}"
+CONFIG="${CLAUDE_KIT_CONFIG:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/claude-kit.json}"
 
 # Colors (Claude Code renders ANSI)
 R=$'\033[0m'; DIM=$'\033[2m'; B=$'\033[1m'
@@ -18,7 +18,7 @@ RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; BLU=$'\033[34m'; MAG=$'\033[3
 US=$'\x1f'
 IFS="$US" read -r MODEL EFFORT CWD PROJ REPO GITWT WTNAME WTBRANCH SNAME PRNUM PRSTATE \
   CTX COST H5 H5RESET D7 D7RESET SPCT SUSD SLIM SPER <<EOF
-$(printf '%s' "$input" | jq -r 'def f(x): (try x catch "") | if . == null then "" else tostring end;
+$(printf '%s' "$input" | jq -r 'def f(x): (try x catch "") | if . == null then "" else tostring end | gsub("[\n\r\u001f]"; " ");
   def when(x): f(x | if type == "number" then floor
     elif type != "string" or . == "" or test("^[0-9]+$") then .
     else (sub("\\.[0-9]+"; "") | sub("(\\+00:?00)$"; "Z") | try fromdateiso8601 catch "") end);
@@ -137,7 +137,7 @@ fi
 
 # AWS profile: red when it looks like prod (list in ~/.claude/claude-kit.json)
 if [ -n "$AWS_PROFILE" ]; then
-  PRODS="prod production"
+  PRODS="prod production prd"
   if [ -f "$CONFIG" ]; then
     CFG=$(jq -r '(.prodAwsProfiles // []) | join(" ")' "$CONFIG" 2>/dev/null)
     [ -n "$CFG" ] && PRODS="$CFG"

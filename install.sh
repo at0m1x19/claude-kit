@@ -8,12 +8,12 @@
 set -euo pipefail
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CLAUDE_DIR="$HOME/.claude"
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 SETTINGS="$CLAUDE_DIR/settings.json"
 CONFIG="$CLAUDE_DIR/claude-kit.json"
 INSTALLED_LIST="$CLAUDE_DIR/claude-kit-installed.txt"
 MARKETPLACE="gr-kit"
-PLUGINS="prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form"
+PLUGINS="prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form quiet-diff test-integrity verify-gate loop-breaker"
 MIN_VERSION="2.1.287"
 
 DO_STATUS=1; DO_GUARD=1
@@ -73,18 +73,19 @@ if [ $DO_STATUS -eq 1 ]; then
   jq -e 'type == "object"' "$SETTINGS" >/dev/null 2>&1 || die "$SETTINGS is not a JSON object; fix it and run again"
   CURRENT=$(jq -r '.statusLine.command // ""' "$SETTINGS")
   # shellcheck disable=SC2088  # compares the literal string stored in settings.json
-  if [ "$CURRENT" != "~/.claude/statusline.sh" ]; then
+  if [ "$CLAUDE_DIR" = "$HOME/.claude" ]; then STATUS_CMD="~/.claude/statusline.sh"; else STATUS_CMD="$LINK"; fi
+  if [ "$CURRENT" != "$STATUS_CMD" ]; then
     BACKUP="$SETTINGS.bak.$STAMP"
     cp "$SETTINGS" "$BACKUP"
     if [ -n "$CURRENT" ]; then warn "replacing existing statusLine ($CURRENT); backup: $BACKUP"; fi
     TMP=$(mktemp)
-    jq '.statusLine = {"type": "command", "command": "~/.claude/statusline.sh", "padding": 0, "refreshInterval": 30}' \
+    jq --arg cmd "$STATUS_CMD" '.statusLine = {"type": "command", "command": $cmd, "padding": 0, "refreshInterval": 30}' \
       "$SETTINGS" > "$TMP"
     # cat, not mv: a symlinked settings.json must stay a symlink
     cat "$TMP" > "$SETTINGS"
     rm -f "$TMP"
   fi
-  ok "status line: ~/.claude/statusline.sh → $KIT_DIR/statusline/statusline.sh"
+  ok "status line: $LINK → $KIT_DIR/statusline/statusline.sh"
 fi
 
 # ---- mods -----------------------------------------------------------

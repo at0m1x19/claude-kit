@@ -78,3 +78,20 @@ test("ordinary commands pass", async ($, on) => {
   expect(await $.tool.call({ tool: "Bash", command: "git status && pytest -x" })).toEqual({ result: "ran" });
   expect(ran.length).toBe(1);
 });
+
+test("approval does not survive a slash command or a meta prompt", async ($, on) => {
+  setup(on);
+  await say($, "закоммить и запушь");
+  await $.prompt.submit({ text: "/simplify", origin: { kind: "composer" }, command: { name: "simplify", args: "" } });
+  expect((await $.tool.call({ tool: "Bash", command: "git commit -m x" })).deny).toContain("commit approval");
+  await say($, "закоммить");
+  await $.prompt.submit({ text: "idle", origin: { kind: "unclassified" }, isMeta: true });
+  expect((await $.tool.call({ tool: "Bash", command: "git commit -m x" })).deny).toContain("commit approval");
+});
+
+test("a Cyrillic path does not block a clean English commit", async ($, on) => {
+  setup(on);
+  await say($, "commit");
+  const out = await $.tool.call({ tool: "Bash", command: "cd ~/Документы/app && git commit -m 'Fix login'" });
+  expect(out).toEqual({ result: "ran" });
+});

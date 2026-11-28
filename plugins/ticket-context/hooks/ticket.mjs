@@ -25,6 +25,12 @@ export function register(on) {
     return next(e);
   });
 
+  on("session.compact", async ($, e, next) => {
+    const done = await next(e);
+    lastSent = null;
+    return done;
+  });
+
   on("command.run", { command: "ticket" }, async ($, e) => {
     const arg = String(e.args ?? "").trim();
     if (arg === "off" || arg === "on") {

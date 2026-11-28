@@ -1,5 +1,5 @@
 import { expect, test } from "claude-code/testing";
-import { approves, messageFiles, requiredApprovals, textProblems } from "../hooks/rules.mjs";
+import { approves, messageFiles, outgoingText, requiredApprovals, textProblems } from "../hooks/rules.mjs";
 
 test("which commands need approval", async () => {
   expect(requiredApprovals("git commit -m 'Fix login'")).toEqual(["commit"]);
@@ -74,4 +74,19 @@ test("wrapped and nested commands still need approval", async () => {
   expect(requiredApprovals("gh repo delete o/r --yes")).toEqual(["publish"]);
   expect(requiredApprovals("curl -X POST https://api.github.com/repos/o/r/issues -d '{}'")).toEqual(["publish"]);
   expect(requiredApprovals("gh api graphql -f query='query { viewer { login } }'")).toEqual([]);
+});
+
+test("fable review: heredoc commits, wrong-sense approvals, Cyrillic only in the message", async () => {
+  expect(requiredApprovals("cat <<'EOF' | git commit -F -\nmsg\nEOF")).toEqual(["commit"]);
+  expect(requiredApprovals("git --git-dir .git commit -m x")).toEqual(["commit"]);
+  expect(requiredApprovals("git push --dry-run")).toEqual([]);
+  for (const [kind, text] of [["commit", "коммить не надо"], ["commit", "commit only after tests pass"], ["push", "push this item onto the stack"],
+    ["publish", "post the results here in chat"], ["commit", "commit 1a2b3c4d5e6f\nAuthor: x"], ["commit", "would you commit this as is, or refactor first?"]]) {
+    expect(`${kind}: ${text} → ${approves(kind, text)}`).toBe(`${kind}: ${text} → false`);
+  }
+  for (const [kind, text] of [["push", "пуш"], ["commit", "сделай коммит"], ["commit", "don't push, but commit"], ["push", "запуши"]]) {
+    expect(`${kind}: ${text} → ${approves(kind, text)}`).toBe(`${kind}: ${text} → true`);
+  }
+  expect(textProblems(outgoingText("cd ~/Документы/app && git commit -m 'fix login'"))).toEqual([]);
+  expect(textProblems(outgoingText("git commit -m \"$(cat <<'EOF'\nИсправил\nEOF\n)\"")).length).toBe(1);
 });

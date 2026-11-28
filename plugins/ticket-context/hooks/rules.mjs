@@ -12,8 +12,8 @@ export function ticketFromBranch(branch, projects = []) {
     : /^[A-Z][A-Z0-9]+-\d+$/.test(k) && !NOT_TICKETS.has(k.split("-")[0])));
   if (key) return { kind: "key", id: key.toUpperCase() };
   if (/^\d{4}[-_.]\d{1,2}([-_.]\d{1,2})?$/.test(last) || /^v?\d+\.\d+/.test(last)) return null;
-  const issue = /^(?:issue-|gh-|#)?(\d+)(?:[-_]|$)/.exec(last);
-  return issue ? { kind: "github", id: issue[1] } : null;
+  const issue = /^(?:(?:issue-|gh-|#)(\d+)|(\d{2,}))(?:[-_]|$)/.exec(last);
+  return issue ? { kind: "github", id: issue[1] ?? issue[2] } : null;
 }
 
 export function parseManual(arg) {

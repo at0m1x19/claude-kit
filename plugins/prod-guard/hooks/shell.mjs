@@ -1,8 +1,37 @@
 // Shell parsing shared by prod-guard, commit-guard and secrets-guard; keep the three copies identical.
 
-/** Drops heredoc bodies, so text inside `cat <<EOF ... EOF` is not read as commands. */
+const MAX_DEPTH = 4;
+const OPENER = /(?<![<\w])<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
+
+/** Openers become `<<heredocN`; bodies[N] holds that heredoc's text. */
+export function extractHeredocs(command) {
+  const lines = String(command ?? "").split("\n");
+  const out = [];
+  const bodies = [];
+  let i = 0;
+  while (i < lines.length) {
+    const tags = [];
+    out.push(lines[i].replace(OPENER, (m, dash, q, tag) => {
+      tags.push({ tag, dash });
+      return `<<heredoc${bodies.length + tags.length - 1}`;
+    }));
+    i += 1;
+    for (const t of tags) {
+      const body = [];
+      while (i < lines.length && lines[i].trim() !== t.tag) {
+        body.push(lines[i]);
+        i += 1;
+      }
+      i += 1;
+      bodies.push(body.join("\n"));
+    }
+  }
+  return { flat: out.join("\n"), bodies };
+}
+
+/** The command without heredoc bodies, so their text is not read as commands. */
 export function stripHeredocs(command) {
-  return command.replace(/<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, "<<heredoc");
+  return extractHeredocs(command).flat;
 }
 
 /** Splits one shell segment into words, honouring quotes. */
@@ -17,7 +46,12 @@ export function tokenize(text) {
       continue;
     }
     cur ??= "";
-    if (c === "'") {
+    if (c === "$" && text[i + 1] === "'") {
+      for (i += 2; i < text.length && text[i] !== "'"; i += 1) {
+        if (text[i] === "\\" && i + 1 < text.length) i += 1;
+        cur += text[i];
+      }
+    } else if (c === "'") {
       const end = text.indexOf("'", i + 1);
       const stop = end === -1 ? text.length : end;
       cur += text.slice(i + 1, stop);
@@ -38,19 +72,23 @@ export function tokenize(text) {
   return words;
 }
 
-/** Splits a command on && || ; | & and newlines that are outside quotes. */
-export function splitCommand(command) {
+/** { text, sep } parts split outside quotes; sep is the operator that follows the part. */
+export function splitParts(command) {
   const parts = [];
   let cur = "";
   let quote = null;
+  const push = (sep) => {
+    parts.push({ text: cur, sep });
+    cur = "";
+  };
   for (let i = 0; i < command.length; i += 1) {
     const c = command[i];
     if (quote) {
       cur += c;
-      if (c === "\\" && quote === '"' && i + 1 < command.length) {
+      if (c === "\\" && (quote === '"' || quote === "$'") && i + 1 < command.length) {
         i += 1;
         cur += command[i];
-      } else if (c === quote) {
+      } else if (c === quote.slice(-1)) {
         quote = null;
       }
       continue;
@@ -60,30 +98,44 @@ export function splitCommand(command) {
       cur += c + command[i];
       continue;
     }
+    if (c === "$" && command[i + 1] === "'") {
+      quote = "$'";
+      cur += "$'";
+      i += 1;
+      continue;
+    }
     if (c === "'" || c === '"') {
       quote = c;
       cur += c;
       continue;
     }
     const two = command.slice(i, i + 2);
-    if (two === "&&" || two === "||") {
-      parts.push(cur);
-      cur = "";
+    if (two === "&&" || two === "||" || two === ";;") {
       i += 1;
+      push(two);
+      continue;
+    }
+    if (c === "|" && command[i + 1] === "&") {
+      i += 1;
+      push("|");
       continue;
     }
     if (c === ";" || c === "\n" || c === "|" || (c === "&" && !/[<>]$/.test(cur) && command[i + 1] !== ">")) {
-      parts.push(cur);
-      cur = "";
+      push(c);
       continue;
     }
     cur += c;
   }
-  parts.push(cur);
+  push("");
   return parts;
 }
 
-/** Bodies of $(...) and `...` outside single quotes, run before the command that holds them. */
+/** Splits a command on && || ; | & and newlines that are outside quotes. */
+export function splitCommand(command) {
+  return splitParts(command).map((p) => p.text);
+}
+
+/** Bodies of $(...), `...`, <(...) and >(...) outside single quotes. */
 export function substitutions(command) {
   const found = [];
   let single = false;
@@ -95,7 +147,7 @@ export function substitutions(command) {
     }
     if (c === "'") single = !single;
     if (single) continue;
-    if (c === "$" && command[i + 1] === "(" && command[i + 2] !== "(") {
+    if ((c === "$" || c === "<" || c === ">") && command[i + 1] === "(" && command[i + 2] !== "(") {
       let depth = 1;
       let j = i + 2;
       for (; j < command.length && depth > 0; j += 1) {
@@ -115,28 +167,78 @@ export function substitutions(command) {
 }
 
 const PREFIXES = new Set(["command", "builtin", "nohup", "time", "then", "do", "else", "elif", "if", "while", "until", "!",
-  "chronic", "unbuffer", "caffeinate", "stdbuf", "ionice", "doas", "sudo", "env", "nice", "xargs", "exec", "timeout", "gtimeout", "watch"]);
+  "chronic", "unbuffer", "caffeinate", "stdbuf", "ionice", "doas", "sudo", "env", "nice", "xargs", "exec", "timeout", "gtimeout",
+  "watch", "strace", "ltrace", "parallel", "flock", "setsid", "taskset", "chrt", "nocorrect", "noglob"]);
 const VALUE_FLAGS = {
-  sudo: new Set(["-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t", "-D", "-T", "--user", "--group", "--host", "--prompt"]),
-  doas: new Set(["-u", "-C"]),
-  env: new Set(["-u", "-C", "-S", "--unset", "--chdir"]),
-  nice: new Set(["-n", "--adjustment"]),
-  ionice: new Set(["-c", "-n", "-p", "--class", "--classdata"]),
-  caffeinate: new Set(["-w", "-t"]),
-  stdbuf: new Set(["-i", "-o", "-e"]),
-  xargs: new Set(["-n", "-I", "-i", "-P", "-L", "-l", "-d", "-E", "-e", "-s", "-a", "--max-args", "--replace", "--max-procs", "--delimiter", "--arg-file"]),
-  exec: new Set(["-a"]),
-  timeout: new Set(["-s", "-k", "--signal", "--kill-after"]),
-  gtimeout: new Set(["-s", "-k", "--signal", "--kill-after"]),
-  watch: new Set(["-n", "-d", "--interval"]),
+  sudo: "ughpCUrtDT",
+  doas: "uC",
+  env: "uCS",
+  nice: "n",
+  ionice: "cnp",
+  caffeinate: "wt",
+  stdbuf: "ioe",
+  xargs: "nIiPLldEesa",
+  exec: "a",
+  timeout: "sk",
+  gtimeout: "sk",
+  watch: "nd",
+  strace: "oepsuIEXbP",
+  ltrace: "oepsuIE",
+  flock: "wEc",
 };
-const TAKES_POSITIONAL = new Set(["timeout", "gtimeout"]);
-const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish"]);
+const LONG_VALUE_FLAGS = new Set(["--user", "--group", "--host", "--prompt", "--unset", "--chdir", "--adjustment", "--class", "--classdata",
+  "--max-args", "--replace", "--max-procs", "--delimiter", "--arg-file", "--signal", "--kill-after", "--interval", "--split-string"]);
+const TAKES_POSITIONAL = new Set(["timeout", "gtimeout", "flock", "taskset", "chrt"]);
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish", "busybox"]);
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+const GROUPING = /^(\s*(\((?!\))|\{(?=\s|$)|function\s+[A-Za-z_][\w-]*(\s*\(\))?|[A-Za-z_][\w-]*\s*\(\)|case\s+.+?\s+in(?=\s|$)|\(?[^\s()|;&]+(\|[^\s()|;&]+)*\)(?=\s)))+\s*/;
+
+function takesValue(prefix, flag) {
+  if (flag.startsWith("--")) return LONG_VALUE_FLAGS.has(flag.split("=")[0]) && !flag.includes("=");
+  const letters = VALUE_FLAGS[prefix] ?? "";
+  return flag.length >= 2 && letters.includes(flag[flag.length - 1]);
+}
+
+/** Drops one wrapper such as `sudo -u x` or `op run --` from the front of words. */
+function dropWrapper(words) {
+  const first = words[0];
+  if (first === "op" && words[1] === "run") {
+    const dd = words.indexOf("--");
+    words.splice(0, dd === -1 ? words.length : dd + 1);
+    return true;
+  }
+  if (first === "script") {
+    words.shift();
+    while (words.length > 0 && /^-/.test(words[0])) {
+      const flag = words.shift();
+      if (flag === "-c" || flag === "--command") {
+        const inner = words.shift() ?? "";
+        words.splice(0, words.length, ...tokenize(inner));
+        return true;
+      }
+      if (/^-[FtT]$/.test(flag)) words.shift();
+    }
+    words.shift();
+    return true;
+  }
+  if (!PREFIXES.has(first)) return false;
+  const prefix = words.shift();
+  while (words.length > 0 && /^-/.test(words[0]) && words[0] !== "--") {
+    const flag = words.shift();
+    if (prefix === "env" && (flag === "-S" || flag === "--split-string")) {
+      words.unshift(...tokenize(words.shift() ?? ""));
+      return true;
+    }
+    if (takesValue(prefix, flag)) words.shift();
+  }
+  if (words[0] === "--") words.shift();
+  if (TAKES_POSITIONAL.has(prefix)) words.shift();
+  return true;
+}
 
 /** { cmd, args, env, text } for one segment, or null when it is empty. */
 export function parseSegment(segment) {
-  let text = segment.trim().replace(/^(\s*(\((?!\))|\{(?=\s|$)|function\s+[A-Za-z_][\w-]*(\s*\(\))?|[A-Za-z_][\w-]*\s*\(\)))+\s*/, "").replace(/(^|\s)\}+$/, "").trim();
+  let text = segment.trim().replace(GROUPING, "").replace(/(^|\s)\}+$/, "").trim();
   while (/\)$/.test(text) && (text.match(/\)/g) ?? []).length > (text.match(/\(/g) ?? []).length) text = text.slice(0, -1).trimEnd();
   const words = tokenize(text);
   const env = {};
@@ -148,18 +250,18 @@ export function parseSegment(segment) {
       env[assign[1]] = assign[2];
       words.shift();
       changed = true;
-    } else if (PREFIXES.has(words[0])) {
-      const prefix = words.shift();
-      const valued = VALUE_FLAGS[prefix] ?? new Set();
-      while (words.length > 0 && /^-/.test(words[0]) && words[0] !== "--") {
-        const flag = words.shift();
-        if (valued.has(flag)) words.shift();
+    } else {
+      const kept = [...words];
+      if (dropWrapper(words)) {
+        if (words.every((w, k) => /^[0-9]*[<>&]/.test(w) || /^[0-9]*[<>]+&?$/.test(words[k - 1] ?? ""))) {
+          words.splice(0, words.length, ...kept);
+          break;
+        }
+        changed = true;
       }
-      if (words[0] === "--") words.shift();
-      if (TAKES_POSITIONAL.has(prefix)) words.shift();
-      changed = true;
     }
   }
+  if (["esac", "fi", "done"].includes(words[0])) return { cmd: "", args: words.slice(1), env, text };
   if (words.length === 0) {
     return Object.keys(env).length > 0 ? { cmd: "", args: [], env, text } : null;
   }
@@ -167,13 +269,58 @@ export function parseSegment(segment) {
   return { cmd, args: words.slice(1), env, text };
 }
 
-/** Commands a segment runs on its behalf: `bash -c "..."`, `eval ...`, `find -exec ... ;`. */
-function nested(seg) {
+/** Git's subcommand and its arguments, past global options such as -C, -c, --git-dir. */
+export function gitSubcommand(args) {
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-")) {
+    const a = args[i];
+    i += /^(-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--exec-path|--list-cmds|--attr-source)$/.test(a) ? 2 : 1;
+  }
+  return { sub: args[i], rest: args.slice(i + 1), pre: args.slice(0, i) };
+}
+
+function shellReadsStdin(seg) {
+  if (!SHELLS.has(seg.cmd)) return false;
+  if (seg.cmd === "busybox" && !SHELLS.has(seg.args[0])) return false;
+  const args = seg.cmd === "busybox" ? seg.args.slice(1) : seg.args;
+  if (args.some((a) => /^-[a-z]*c[a-z]*$/.test(a))) return false;
+  const hs = args.indexOf("<<<");
+  return args.every((a, i) => a.startsWith("-") || /^<<heredoc\d+$/.test(a) || a === "<<<" || i === hs + 1
+    || /^[0-9]*[<>]/.test(a) || /^[0-9]*[<>]+$/.test(args[i - 1] ?? ""));
+}
+
+function piped(prev, bodies) {
+  if (prev.cmd === "echo") return [prev.args.filter((a) => !/^-[neE]+$/.test(a)).join(" ")];
+  if (prev.cmd === "printf") return [prev.args.join(" ")];
+  const doc = prev.args.map((a) => /^<<heredoc(\d+)$/.exec(a)).find(Boolean);
+  if (doc) return [bodies[Number(doc[1])] ?? ""];
+  const hs = prev.args.indexOf("<<<");
+  if (hs !== -1 && prev.args[hs + 1] !== undefined) return [prev.args[hs + 1]];
+  return [];
+}
+
+/** Commands a segment runs on its behalf: shell -c, shell stdin, eval, su -c, trap, find -exec. */
+function nested(seg, bodies) {
+  if (/\s/.test(seg.cmd)) return [[seg.cmd, ...seg.args].join(" ")];
   if (SHELLS.has(seg.cmd)) {
     const c = seg.args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
+    if (c !== -1) return seg.args[c + 1] !== undefined ? [seg.args[c + 1]] : [];
+    if (!shellReadsStdin(seg)) return [];
+    const out = [];
+    for (const a of seg.args) {
+      const doc = /^<<heredoc(\d+)$/.exec(a);
+      if (doc) out.push(bodies[Number(doc[1])] ?? "");
+    }
+    const hs = seg.args.indexOf("<<<");
+    if (hs !== -1 && seg.args[hs + 1] !== undefined) out.push(seg.args[hs + 1]);
+    return out;
+  }
+  if (seg.cmd === "su" || seg.cmd === "runuser") {
+    const c = seg.args.findIndex((a) => a === "-c" || a === "--command");
     return c !== -1 && seg.args[c + 1] !== undefined ? [seg.args[c + 1]] : [];
   }
   if (seg.cmd === "eval") return [seg.args.join(" ")];
+  if (seg.cmd === "trap" && seg.args[0] && !seg.args[0].startsWith("-")) return [seg.args[0]];
   if (seg.cmd === "find") {
     const out = [];
     seg.args.forEach((a, i) => {
@@ -188,9 +335,76 @@ function nested(seg) {
 }
 
 export function segments(command, depth = 0) {
-  const flat = stripHeredocs(String(command ?? "")).replace(/\\\n/g, " ");
-  const inner = depth < 4 ? substitutions(flat).flatMap((s) => segments(s, depth + 1)) : [];
-  const own = splitCommand(flat).map(parseSegment).filter((s) => s !== null);
-  const runs = depth < 4 ? own.flatMap((s) => [s, ...nested(s).flatMap((n) => segments(n, depth + 1))]) : own;
-  return [...inner, ...runs];
+  const { flat: noDocs, bodies } = extractHeredocs(String(command ?? ""));
+  const flat = noDocs.replace(/\\\n/g, " ");
+  const out = depth < MAX_DEPTH ? substitutions(flat).flatMap((s) => segments(s, depth + 1)) : [];
+  let prev = null;
+  for (const part of splitParts(flat)) {
+    const seg = parseSegment(part.text);
+    if (seg) {
+      out.push(seg);
+      if (depth < MAX_DEPTH) {
+        const more = nested(seg, bodies);
+        if (prev && shellReadsStdin(seg)) more.push(...piped(prev, bodies));
+        for (const n of more) out.push(...segments(n, depth + 1));
+      }
+    }
+    prev = part.sep === "|" ? seg : null;
+  }
+  return out;
+}
+
+export const HTTP_CLIENTS = new Set(["curl", "wget", "http", "https", "xh", "xhs", "httpie"]);
+const CURL_VALUE = "XdFTHoueAbcKrwmyYzEDQ";
+const LONG_HTTP_VALUE = /^--(request|data|data-\w+|form|form-string|json|upload-file|config|header|output|user|post-data|post-file|body-data|body-file|method|url|cookie|referer|user-agent)$/;
+
+/** An HTTP client call: whether it writes (non-GET or a body) and which local files it sends. */
+export function httpRequest(seg) {
+  const a = seg.args;
+  let writes = false;
+  const files = [];
+  const value = (flag, v) => {
+    if (v === undefined) return;
+    if (/^(-X|--request|--method)$/.test(flag)) {
+      if (!/^(GET|HEAD|OPTIONS)$/i.test(v)) writes = true;
+    } else if (/^(-d|-F|--data|--data-\w+|--form|--form-string|--json|--post-data|--body-data)$/.test(flag)) {
+      writes = true;
+      const at = (flag === "--data-urlencode" ? /^[^=]*@(.+)$/ : /(?:^|=)@([^;,]+)/).exec(v);
+      if (at && at[1] !== "-") files.push(at[1]);
+    } else if (/^(-T|--upload-file|--post-file|--body-file)$/.test(flag)) {
+      writes = true;
+      files.push(v);
+    } else if (/^(-K|--config)$/.test(flag)) {
+      files.push(v);
+    }
+  };
+  const httpie = seg.cmd === "http" || seg.cmd === "https" || seg.cmd === "xh" || seg.cmd === "xhs" || seg.cmd === "httpie";
+  let positional = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    if (x.startsWith("--")) {
+      const eq = x.indexOf("=");
+      if (eq !== -1) value(x.slice(0, eq), x.slice(eq + 1));
+      else if (LONG_HTTP_VALUE.test(x)) value(x, a[(i += 1)]);
+      else if (httpie && (x === "--form" || x === "--multipart")) writes = true;
+    } else if (/^-[A-Za-z]/.test(x) && !httpie) {
+      for (let j = 1; j < x.length; j += 1) {
+        if (seg.cmd === "curl" && CURL_VALUE.includes(x[j])) {
+          value(`-${x[j]}`, x.slice(j + 1) || a[(i += 1)]);
+          break;
+        }
+      }
+    } else if (/^-[A-Za-z]/.test(x)) {
+      if (/^-[a-z]*f/.test(x)) writes = true;
+    } else if (httpie) {
+      positional += 1;
+      if (positional === 1 && /^(POST|PUT|PATCH|DELETE)$/i.test(x)) writes = true;
+      const item = /^[^=:@\s]+(:=@|=@|@|:=|=)(.*)$/.exec(x);
+      if (item && !/^[a-z]+:\/\//i.test(x) && !x.includes("==")) {
+        writes = true;
+        if (item[1].endsWith("@")) files.push(item[2]);
+      }
+    }
+  }
+  return { writes, files };
 }

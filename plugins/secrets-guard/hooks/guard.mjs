@@ -21,6 +21,17 @@ export function register(on) {
     });
   }).catch(failClosed);
 
+  on("tool.call", { tool: "Grep" }, async ($, e, next) => {
+    const home = (await $.env.get("HOME")) ?? "";
+    const target = [e.path, e.glob].find((p) => p && isSecretPath(p, home));
+    if (!target || e.output_mode === "files_with_matches" || e.output_mode === "count") return next(e);
+    return hold($, e, next, {
+      what: `search inside ${target}`,
+      details: [["Search", `${e.pattern} in ${target}`]],
+      why: "Files like this usually hold passwords or keys. Matching lines would go into the chat and be sent to the model.",
+    });
+  }).catch(failClosed);
+
   on("tool.call", { tool: ["Edit", "Write"] }, async ($, e, next) => {
     const home = (await $.env.get("HOME")) ?? "";
     const tokens = tokenMatches(e.tool === "Write" ? e.content : e.new_string);

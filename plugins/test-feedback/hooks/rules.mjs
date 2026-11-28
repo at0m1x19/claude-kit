@@ -2,16 +2,33 @@ export const LONG_OUTPUT_LINES = 150;
 const TAIL_LINES = 25;
 const MAX_KEPT = 120;
 
-const LAUNCHER = /^((\S+=\S*|sudo|env|time|nice|command|exec|timeout\s+\S+|npx|bunx|pnpx|uvx|uv run|poetry run|pipenv run|pdm run|hatch run|rye run|pnpm exec|yarn exec|dotenv( -\S+)*( --)?)\s+)*/;
+const LAUNCHER = /^((\S+=\S*|sudo|env|time|nice|command|exec|timeout\s+\S+|npx|bunx|pnpx|uvx|uv run|poetry run|pipenv run|pdm run|hatch run|rye run|pnpm exec|yarn exec|bundle exec|dotenv( -\S+)*( --)?|docker(-compose| compose) (run|exec)( -\S+| --\S+)* \S+)\s+)*/;
+const SCRIPT = "test(:[\\w:-]+|-(unit|e2e|integration|ci|all|api|ui|smoke|watch|headed))?";
 const RUNNER = new RegExp("^(" + [
-  "(\\S*/)?(pytest|py\\.test)", "python[0-9.]* -m (pytest|unittest)", "tox", "nox", "playwright test", "jest", "vitest", "mocha", "ava",
-  "cypress run", "go test", "cargo (test|nextest)", "mvn( \\S+)* (test|verify)", "(\\./)?gradlew?( \\S+)* (test|check)\\b",
-  "make( \\S+)* (test|tests|check)\\S*", "(npm|yarn|pnpm|bun)( (-\\S+|--prefix \\S+|-C \\S+|-r|--filter \\S+|workspace \\S+))*( run)? test\\S*",
-  "bun test", "(pnpm|yarn|bun) (vitest|jest|mocha|playwright test|cypress run)", "rspec", "(\\./vendor/bin/)?phpunit", "dotnet test", "swift test", "mix test", "ctest", "deno test",
+  "(\\S*/)?(pytest|py\\.test)", "python[0-9.]* -m (pytest|unittest)", "python[0-9.]* manage\\.py test", "tox( -e \\S*(py|test)\\S*)?(?! -e)",
+  "nox( -s \\S*test\\S*)?(?! -s)", "playwright test", "jest", "vitest", "mocha", "ava", "cypress run", "go test", "cargo (test|nextest)",
+  "mvn( \\S+)* (test|verify)", "(\\./)?gradlew?( \\S+)* (test|check)\\b", `make( \\S+)* (tests?|check|${SCRIPT})`,
+  `(npm|yarn|pnpm|bun)( (-\\S+|--prefix \\S+|-C \\S+|-r|--filter \\S+|workspace \\S+))*( run)? ${SCRIPT}`,
+  "bun test", "(pnpm|yarn|bun) (vitest|jest|mocha|playwright test|cypress run)", "rspec", "rake (test|spec)", "node --test",
+  "(\\./vendor/bin/)?phpunit", "dotnet test", "swift test", "mix test", "ctest", "deno test",
 ].join("|") + ")(\\s|$)");
 
+function withoutDataText(command) {
+  const lines = String(command ?? "").split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    out.push(lines[i]);
+    const doc = /<<-?\s*['"]?([A-Za-z_]\w*)['"]?/.exec(lines[i]);
+    if (doc) {
+      while (i + 1 < lines.length && lines[i + 1].trim() !== doc[1]) i += 1;
+      i += 1;
+    }
+  }
+  return out.join("\n").replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
+}
+
 export function isTestCommand(command) {
-  return String(command ?? "")
+  return withoutDataText(command)
     .split(/&&|\|\||[;|&\n]/)
     .map((part) => part.trim().replace(/^[({]\s*/, "").replace(LAUNCHER, ""))
     .some((part) => RUNNER.test(part));

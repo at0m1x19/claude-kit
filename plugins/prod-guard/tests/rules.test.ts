@@ -88,10 +88,11 @@ test("config: custom lists replace defaults, junk is ignored", async () => {
   expect(classify("pytest --env live", { config: custom }).action).toBe("ask");
 });
 
-test("needsCurrentBranch only for force pushes", async () => {
+test("needsCurrentBranch for any push", async () => {
   expect(needsCurrentBranch("git push -f")).toBe(true);
   expect(needsCurrentBranch("git push --force-with-lease")).toBe(true);
-  expect(needsCurrentBranch("git push origin feature")).toBe(false);
+  expect(needsCurrentBranch("git push origin feature")).toBe(true);
+  expect(needsCurrentBranch("git status")).toBe(false);
   expect(needsCurrentBranch("pytest -f")).toBe(false);
 });
 
@@ -125,7 +126,9 @@ test("rm: absolute paths outside the session folder are not safe", async () => {
   expect(run("rm -rf /Users/me/Documents/reports", at)).toBe("ask");
   expect(run("rm -rf /build", at)).toBe("ask");
   expect(run("rm -rf /work/repo/node_modules", at)).toBe("allow");
-  expect(run("rm -rf src/build", at)).toBe("allow");
+  expect(run("rm -rf src/build", at)).toBe("ask");
+  expect(run("rm -rf build", at)).toBe("allow");
+  expect(run("rm -rf src/node_modules", at)).toBe("allow");
   for (const c of ["rm -rf ${HOME}/", "rm -rf /.", "rm -rf //", "rm -rf ~/.", "sleep 1 & rm -rf ~"]) {
     expect(`${c} → ${run(c)}`).toBe(`${c} → deny`);
   }
@@ -171,4 +174,46 @@ test("ref rewrites, prod databases and the current kube context ask", async () =
   }
   expect(run("kubectl delete pod x", { kubeContext: "dev" })).toBe("allow");
   expect(run("pip install git+https://github.com/x/prod-tools")).toBe("allow");
+});
+
+test("fable review: heredocs, pipes into a shell, prod names and flags", async () => {
+  const at = { cwd: "/work/repo" };
+  for (const [c, want, extra] of [
+    ["bash <<EOF\nrm -rf ~\nEOF", "deny", {}],
+    ["bash -s <<'EOF'\ngit push --force origin main\nEOF", "deny", {}],
+    ["echo 'rm -rf ~' | sh", "deny", {}],
+    ["cat <<EOF | kubectl --context prod apply -f -\nx\nEOF", "ask", {}],
+    ["psql -d app_prod -c 'delete from t'", "ask", {}],
+    ["npm run deploy:prod", "ask", {}],
+    ["make deploy-prod", "ask", {}],
+    ["vercel --prod", "ask", {}],
+    ["./deploy.sh -e prod", "ask", {}],
+    ["export ENV=prod && ./deploy.sh", "ask", {}],
+    ["curl -X POST prod.example.com/x", "ask", {}],
+    ["ssh deploy@prod.example.com uptime", "ask", {}],
+    ["kubectl config use-context prod && kubectl delete pod x", "ask", {}],
+    ["kubectl exec -it api -- rm -rf /data", "ask", { kubeContext: "eks-prod" }],
+    ["pulumi destroy", "ask", {}],
+    ["terragrunt run-all destroy", "ask", {}],
+    ["git checkout src/file.ts", "ask", {}],
+    ["git push --force --all", "deny", {}],
+    ["git push --mir", "deny", {}],
+    ["git push -4f origin main", "deny", {}],
+    ["git reset --har", "ask", {}],
+    ["git push -f origin @", "deny", { currentBranch: "main" }],
+    ["pip install prod", "allow", {}],
+    ["black prod", "allow", {}],
+    ["conda activate prod", "allow", {}],
+    ["eslint --env production .", "allow", {}],
+    ["cargo build --profile production", "allow", {}],
+    ["docker run -e NODE_ENV=production app", "allow", {}],
+    ["kubectl rollout status deploy/api", "allow", { kubeContext: "prod" }],
+    ["helm upgrade api ./chart --dry-run", "allow", { kubeContext: "prod" }],
+    ['rm -rf "$TMPDIR/x"', "allow", at],
+    ["rm -rf .next target", "allow", at],
+    ["cd /etc && rm -rf build", "ask", at],
+    ["rm -rf ''", "allow", at],
+  ]) {
+    expect(`${c} → ${run(c, extra)}`).toBe(`${c} → ${want}`);
+  }
 });

@@ -1,4 +1,4 @@
-import { approves, messageFiles, ownWords, requiredApprovals, textProblems } from "./rules.mjs";
+import { approves, messageFiles, outgoingText, ownWords, requiredApprovals, textProblems } from "./rules.mjs";
 
 const PHRASES = {
   commit: '"commit" / "закоммить"',
@@ -11,12 +11,9 @@ let lastPrompt = null;
 
 export function register(on) {
   on("prompt.submit", async ($, e, next) => {
-    if (e.isMeta || e.command) return next(e);
-    if (e.origin === undefined || USER_ORIGINS.has(e.origin.kind)) {
-      lastPrompt = e.text;
-    } else if (e.origin.turnId === undefined) {
-      lastPrompt = "";
-    }
+    const fromUser = !e.isMeta && !e.command && (e.origin === undefined || USER_ORIGINS.has(e.origin.kind));
+    if (fromUser) lastPrompt = e.text;
+    else if (e.command || e.turnId === undefined) lastPrompt = "";
     return next(e);
   });
 
@@ -43,7 +40,7 @@ async function guardBash($, e, next) {
     };
   }
 
-  let outgoing = command;
+  let outgoing = outgoingText(command);
   for (const file of messageFiles(command)) {
     try {
       outgoing += `\n${await $.fs.read(file)}`;

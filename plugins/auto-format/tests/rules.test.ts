@@ -50,3 +50,13 @@ test("editing an existing doc block is fine, history phrased differently is not"
   expect(commentViolations("a.py", "", "# Was a list before, switched to a set for speed\ns = set()").length).toBe(1);
   expect(commentViolations("a.ts", "", "// Moved here from utils.ts\nfoo()").length).toBe(1);
 });
+
+test("fable review: code that only looks like comments", async () => {
+  expect(commentViolations("a.mjs", "", 'const p = ["release/*"];\nconst x = 1;\nconst y = 2;')).toEqual([]);
+  expect(commentViolations("a.ts", "", "const total = price\n  * quantity\n  * (1 + tax);")).toEqual([]);
+  expect(commentViolations("a.ts", "", "const md = `\n* item one\n* item two\n`;")).toEqual([]);
+  expect(commentViolations("a.sh", "", "cat <<EOF > README.md\n# Title\n## Section\nEOF")).toEqual([]);
+  expect(commentViolations("a.yml", "", "steps:\n  - run: |\n      # build\n      # test\n      make")).toEqual([]);
+  expect(commentViolations("a.yml", "", "# key: value\n# other: 2\nreal: 1")).toEqual([]);
+  expect(commentViolations("Dockerfile", "", "# syntax=docker/dockerfile:1\n# build stage\nFROM node")).toEqual([]);
+});
