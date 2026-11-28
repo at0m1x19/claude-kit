@@ -6,6 +6,8 @@ import { LONG_ANSWER_LINES, isAnswerBlock, isAnswerStart, isStyle, normalize, re
 const answers = atom({ plugin: 'answer-mark', key: 'answers' } as const, [] as string[])
 const style = atom({ plugin: 'answer-mark', key: 'style' } as const, 'frame' as AnswerStyle)
 const isLong = atom({ plugin: 'answer-mark', key: 'isLong' } as const, false)
+const mine = atom({ plugin: 'answer-mark', key: 'mine' } as const, true)
+const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 
 let latestStart: string | null = null
 
@@ -13,17 +15,25 @@ export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'answer',
-      description: 'answer-mark: jump to the start of the last answer; /answer frame|header|off sets the look',
-      argumentHint: '[frame|header|off]',
+      description: 'answer-mark: jump to the last answer; /answer frame|header|off sets its look, /answer mine on|off colours your messages',
+      argumentHint: '[frame|header|off|mine on|mine off]',
       immediate: true,
     })
     const saved = await $.store.get('style')
     if (isStyle(saved)) await update($, style, () => saved)
+    const savedMine = await $.store.get('mine')
+    if (typeof savedMine === 'boolean') await update($, mine, () => savedMine)
     return next(e)
   })
 
   on('command.run', { command: 'answer' }, async ($, e) => {
     const arg = String(e.args ?? '').trim()
+    const mineArg = /^mine\s+(on|off)$/.exec(arg)
+    if (mineArg) {
+      await update($, mine, () => mineArg[1] === 'on')
+      await $.store.set('mine', mineArg[1] === 'on')
+      return { text: `answer-mark: your messages ${mineArg[1] === 'on' ? 'in green' : 'as usual'}` }
+    }
     if (isStyle(arg)) {
       await update($, style, () => arg)
       await $.store.set('style', arg)
@@ -67,6 +77,17 @@ export const register: Register = (on) => {
       <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
         {isStart ? title : null}
         {drawn}
+      </Box>
+    )
+  })
+
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    if (!(await read($, mine)) || !USER_ORIGINS.has(e.props.origin.kind)) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box>
+        <Text color="success" bold>{'❯ '}</Text>
+        <Text color="success">{e.props.text}</Text>
       </Box>
     )
   })
