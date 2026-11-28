@@ -222,20 +222,20 @@ function gitRule(seg, ctx) {
   if (sub === "push") return pushRule(rest, shortFlags, ctx);
   if (sub === "branch" && (shortFlags.includes("D")
       || ((shortFlags.includes("d") || rest.includes("--delete")) && (shortFlags.includes("f") || rest.includes("--force"))))) {
-    return ask(`git branch ${rest.join(" ")}`, "удалит ветку вместе с неслитыми коммитами");
+    return ask(`git branch ${rest.join(" ")}`, "deletes the branch along with unmerged commits");
   }
   if (sub === "stash" && (rest[0] === "drop" || rest[0] === "clear")) {
-    return ask(`git stash ${rest[0]}`, "удалит сохранённые в stash правки");
+    return ask(`git stash ${rest[0]}`, "deletes the stashed changes");
   }
   if (sub === "reset" && rest.includes("--hard")) {
-    return ask("git reset --hard", "незакоммиченные изменения пропадут без возможности восстановления");
+    return ask("git reset --hard", "uncommitted changes will be lost for good");
   }
   if (sub === "clean") {
     const forced = rest.some((a) => a === "--force" || (/^-[a-zA-Z]+$/.test(a) && a.includes("f")));
     const dry = rest.some((a) => a === "--dry-run" || (/^-[a-zA-Z]+$/.test(a) && a.includes("n")));
-    if (forced && !dry) return ask("git clean -f", "удалит неотслеживаемые файлы, их не вернуть");
+    if (forced && !dry) return ask("git clean -f", "deletes untracked files for good");
   }
-  const discardReason = "откатит незакоммиченные правки в рабочей копии";
+  const discardReason = "discards uncommitted changes in the working tree";
   if (sub === "checkout") {
     const dd = rest.indexOf("--");
     if (rest.includes(".") || rest.includes("-f") || rest.includes("--force") || (dd !== -1 && dd < rest.length - 1)) {
@@ -267,7 +267,7 @@ function pushRule(rest, shortFlags, ctx) {
   }
   const refs = positional.slice(1);
   if (flags.includes("--mirror")) {
-    return deny("git push --mirror", "перезапишет и удалит ветки на remote, включая защищённые");
+    return deny("git push --mirror", "overwrites and deletes branches on the remote, protected ones included");
   }
   const deleting = flags.includes("--delete") || shortFlags.includes("d");
   const deleted = deleting
@@ -275,8 +275,8 @@ function pushRule(rest, shortFlags, ctx) {
     : refs.filter((r) => /^\+?:./.test(r)).map((r) => r.replace(/^\+?:/, ""));
   if (deleted.length > 0) {
     const protectedRef = deleted.find((b) => isProtectedBranch(b, ctx.config));
-    if (protectedRef) return deny(`git push --delete → ${protectedRef}`, `удаление защищённой ветки ${protectedRef} на remote`);
-    return ask(`git push --delete → ${deleted.join(", ")}`, "удалит ветку на remote");
+    if (protectedRef) return deny(`git push --delete → ${protectedRef}`, `deletes protected branch ${protectedRef} on the remote`);
+    return ask(`git push --delete → ${deleted.join(", ")}`, "deletes a branch on the remote");
   }
   const force = shortFlags.includes("f") || refs.some((r) => r.startsWith("+"))
     || flags.some((a) => a === "--force" || a.startsWith("--force-with-lease") || a === "--force-if-includes");
@@ -288,10 +288,10 @@ function pushRule(rest, shortFlags, ctx) {
   });
   const protectedTarget = targets.find((t) => isProtectedBranch(t, ctx.config));
   if (protectedTarget) {
-    return deny(`git push --force → ${protectedTarget}`, `force-push в защищённую ветку ${protectedTarget}`);
+    return deny(`git push --force → ${protectedTarget}`, `force-push to protected branch ${protectedTarget}`);
   }
   const shown = targets.filter(Boolean).join(", ");
-  return ask(`git push --force${shown ? ` → ${shown}` : ""}`, "force-push перепишет историю на remote");
+  return ask(`git push --force${shown ? ` → ${shown}` : ""}`, "force-push rewrites history on the remote");
 }
 
 function rmRule(seg, ctx) {
@@ -300,9 +300,9 @@ function rmRule(seg, ctx) {
   if (!recursive) return allow;
   const targets = seg.args.filter((a) => !a.startsWith("-"));
   const label = `rm ${flags.join(" ")} ${targets.join(" ")}`.trim();
-  if (targets.some(isCatastrophicRmTarget)) return deny(label, "удаление корня или домашней папки");
+  if (targets.some(isCatastrophicRmTarget)) return deny(label, "deletes the root or home directory");
   if (targets.length > 0 && targets.every((t) => isSafeRmTarget(t, ctx.config, ctx.cwd))) return allow;
-  return ask(label, "рекурсивное удаление");
+  return ask(label, "recursive delete");
 }
 
 const AWS_VALUE_OPTS = new Set([
@@ -341,10 +341,10 @@ function awsRule(seg, ctx) {
   }
   const syncDelete = service === "s3" && op === "sync" && args.includes("--delete");
   if (AWS_DESTRUCTIVE.test(op) || syncDelete) {
-    return deny(label, `разрушающая операция в прод-аккаунте AWS (профиль ${profile})`);
+    return deny(label, `destructive operation in a prod AWS account (profile ${profile})`);
   }
   if (AWS_READ.test(op)) return allow;
-  return ask(label, `изменение в прод-аккаунте AWS (профиль ${profile})`);
+  return ask(label, `change in a prod AWS account (profile ${profile})`);
 }
 
 const HTTP_CLIENTS = new Set(["curl", "wget", "http", "https", "xh", "httpie"]);
@@ -428,18 +428,18 @@ function segmentRule(seg, ctx) {
   if (cmd === "aws") return awsRule(seg, ctx);
   if (cmd === "terraform") {
     const sub = args.find((a) => TERRAFORM_RISKY.has(a));
-    return sub ? ask(`terraform ${sub}`, "меняет инфраструктуру") : allow;
+    return sub ? ask(`terraform ${sub}`, "changes infrastructure") : allow;
   }
   if (cmd === "kubectl") {
     const verb = args.find((a) => KUBECTL_RISKY.has(a));
     const marker = verb ? prodMarkerHit(seg.text, ctx.config) : null;
-    return marker ? ask(`kubectl ${verb}`, `меняет кластер, похожий на прод (${marker})`) : allow;
+    return marker ? ask(`kubectl ${verb}`, `changes a cluster that looks like prod (${marker})`) : allow;
   }
   if (NO_MARKER_CHECK.has(cmd)) return allow;
   const marker = prodTargetHit(seg, ctx.config);
   if (!marker) return allow;
   if (HTTP_CLIENTS.has(cmd) && !httpIsMutating(seg)) return allow; // reading from prod is fine
-  return ask(`${cmd} … ${marker}`, `команда, похоже, бьёт в прод-окружение (нашёл «${marker}»)`);
+  return ask(`${cmd} … ${marker}`, `command seems to target a prod environment (found "${marker}")`);
 }
 
 const RANK = { allow: 0, ask: 1, deny: 2 };

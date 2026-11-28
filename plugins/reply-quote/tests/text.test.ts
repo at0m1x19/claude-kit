@@ -2,35 +2,35 @@ import { expect, test } from "claude-code/testing";
 import { corpusOf, formatQuote, hasQuote, isFromTranscript, normalize, quoteLines } from "../hooks/text.mjs";
 
 const answer = [
-  "## Как выбрать",
+  "## How to choose",
   "",
-  "- **cmux** если хочешь, чтобы было как сейчас (6-7 живых вкладок), только удобнее.",
-  "- **Ghostty + `claude agents`** если готов перейти на модель *раздал задачи*.",
+  "- **cmux** if you want it like now (6-7 live tabs), just more convenient.",
+  "- **Ghostty + `claude agents`** if you are ready to switch to *hand out tasks*.",
   "",
   "| | cmux | Ghostty |",
   "|---|---|---|",
-  "| Изоляция задач | Сам ничего не делает | Сессия сама уходит в worktree |",
+  "| Task isolation | Does nothing itself | Session moves into a worktree |",
 ].join("\n");
 const corpus = corpusOf([{ role: "user", text: "q", toolUses: [] }, { role: "assistant", text: answer, toolUses: [] }]);
 
 test("normalize makes the rendered view and the markdown equal", async () => {
-  expect(normalize("● • cmux если хочешь")).toBe("cmux если хочешь");
-  expect(normalize("**cmux** если `хочешь`")).toBe("cmux если хочешь");
+  expect(normalize("● • cmux if you want")).toBe("cmux if you want");
+  expect(normalize("**cmux** if you `want`")).toBe("cmux if you want");
   expect(normalize("see [the docs](https://x.y/z) now")).toBe("see the docs now");
 });
 
 test("a selection from the rendered answer is recognised", async () => {
   // what a terminal selection of the rendered list looks like: marker, indentation, wrap
-  const rendered = "  ● cmux если хочешь, чтобы было как сейчас (6-7 живых вкладок),\n    только удобнее.";
+  const rendered = "  ● cmux if you want it like now (6-7 live tabs),\n    just more convenient.";
   expect(isFromTranscript(rendered, corpus)).toBe(true);
-  const tableRow = "│ Изоляция задач │ Сам ничего не делает │ Сессия сама уходит в worktree │";
+  const tableRow = "│ Task isolation │ Does nothing itself │ Session moves into a worktree │";
   expect(isFromTranscript(tableRow, corpus)).toBe(true);
 });
 
 test("pastes from elsewhere are left alone", async () => {
   expect(isFromTranscript("Traceback (most recent call last):\n  File \"x.py\", line 3", corpus)).toBe(false);
   expect(isFromTranscript("short", corpus)).toBe(false);
-  expect(isFromTranscript("cmux если", corpus)).toBe(false); // under 12 chars of words
+  expect(isFromTranscript("cmux if", corpus)).toBe(false); // under 12 chars of words
 });
 
 test("quote lines drop markers, frames and shared indentation", async () => {

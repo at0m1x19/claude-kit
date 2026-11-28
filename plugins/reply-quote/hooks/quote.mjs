@@ -36,8 +36,8 @@ export function register(on) {
     }
     return {
       text: enabled
-        ? "on: выдели кусок ответа, вставь в промпт (Cmd+V), он станет цитатой; пиши комментарий под ней"
-        : "off: вставки идут как есть (/quote on, чтобы включить)",
+        ? "on: select part of an answer, paste it into the prompt (Cmd+V), it becomes a quote; write your comment under it"
+        : "off: pastes go in as is (/quote on to turn it back on)",
     };
   });
 

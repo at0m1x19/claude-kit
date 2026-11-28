@@ -1,7 +1,7 @@
 import { expect, test } from "claude-code/testing";
 
-const ANSWER = "Сессии продолжают работать после закрытия agent view или терминала. Они работают локально на твоём Mac, так что AWS SSO будет работать как сейчас.";
-const SELECTION = "● Сессии продолжают работать после закрытия agent view или\n  терминала.";
+const ANSWER = "Sessions keep running after you close agent view or the terminal. They run locally on your Mac, so AWS SSO works the same as now.";
+const SELECTION = "● Sessions keep running after you close agent view or\n  the terminal.";
 
 function setup(on, opts: { stored?: unknown; messages?: unknown } = {}) {
   const saved = new Map<string, unknown>();
@@ -15,7 +15,7 @@ function setup(on, opts: { stored?: unknown; messages?: unknown } = {}) {
   on("session.start", () => ({ cwd: "/work" }));
   on("session.messages", () => ({
     value: opts.messages ?? [
-      { role: "user", text: "как это работает?", toolUses: [] },
+      { role: "user", text: "how does it work?", toolUses: [] },
       { role: "assistant", text: ANSWER, toolUses: [] },
     ],
   }));
@@ -36,16 +36,16 @@ test("pasting part of an answer inserts a quote", async ($, on) => {
   setup(on);
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
   const box = await $.prompt.edit(paste("", SELECTION));
-  expect(box.text).toBe("> Сессии продолжают работать после закрытия agent view или\n> терминала.\n");
+  expect(box.text).toBe("> Sessions keep running after you close agent view or\n> the terminal.\n");
   expect(box.cursor).toBe(box.text.length);
 });
 
 test("a second quote after a comment gets a blank line before it", async ($, on) => {
   setup(on);
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  const draft = "> Сессии продолжают работать\nа если ноут уснёт?";
-  const box = await $.prompt.edit(paste(draft, "Они работают локально на твоём Mac"));
-  expect(box.text).toBe(`${draft}\n\n> Они работают локально на твоём Mac\n`);
+  const draft = "> Sessions keep running\nwhat if the laptop sleeps?";
+  const box = await $.prompt.edit(paste(draft, "They run locally on your Mac"));
+  expect(box.text).toBe(`${draft}\n\n> They run locally on your Mac\n`);
 });
 
 test("a paste from elsewhere goes in as is", async ($, on) => {
@@ -59,17 +59,17 @@ test("a paste from elsewhere goes in as is", async ($, on) => {
 test("typed keys are never touched", async ($, on) => {
   setup(on);
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  const box = await $.prompt.edit({ ...paste("", "Сессии продолжают работать после"), key: { name: "x" } });
-  expect(box.text).toBe("Сессии продолжают работать после");
+  const box = await $.prompt.edit({ ...paste("", "Sessions keep running after you"), key: { name: "x" } });
+  expect(box.text).toBe("Sessions keep running after you");
 });
 
 test("submit with quotes tells Claude how to read them", async ($, on) => {
   setup(on);
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
   const box = await $.prompt.edit(paste("", SELECTION));
-  const sent = await $.prompt.submit({ text: `${box.text}а если ноут уснёт?`, origin: { kind: "composer" } });
+  const sent = await $.prompt.submit({ text: `${box.text}what if the laptop sleeps?`, origin: { kind: "composer" } });
   expect(sent.context?.[0]).toContain("replying inline");
-  const plain = await $.prompt.submit({ text: "просто вопрос", origin: { kind: "composer" } });
+  const plain = await $.prompt.submit({ text: "just a question", origin: { kind: "composer" } });
   expect(plain.context).toBeUndefined();
 });
 
@@ -93,7 +93,7 @@ test("a stored off survives a new session", async ($, on) => {
 test("tool output counts as part of the conversation", async ($, on) => {
   setup(on, {
     messages: [
-      { role: "assistant", text: "Запускаю тесты", toolUses: [{ tool: "Bash", input: {}, text: "FAILED tests/test_login.py::test_redirect - TimeoutError" }] },
+      { role: "assistant", text: "Running the tests", toolUses: [{ tool: "Bash", input: {}, text: "FAILED tests/test_login.py::test_redirect - TimeoutError" }] },
     ],
   });
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });

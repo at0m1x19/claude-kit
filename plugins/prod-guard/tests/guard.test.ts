@@ -21,7 +21,7 @@ function setup(on, opts: { answer?: string; awsProfile?: string; branch?: string
     if (e.tool === "AskUserQuestion") {
       const q = e.questions[0].question;
       seen.asked.push(q);
-      return { result: { answers: { [q]: opts.answer ?? "Отменить" } } };
+      return { result: { answers: { [q]: opts.answer ?? "Cancel" } } };
     }
     seen.ran.push(e.command);
     return { result: "ran" };
@@ -36,8 +36,8 @@ test("a safe command runs without a question", async ($, on) => {
   expect(seen.asked.length).toBe(0);
 });
 
-test("a risky command waits for a question and runs on Выполнить", async ($, on) => {
-  const seen = setup(on, { answer: "Выполнить" });
+test("a risky command waits for a question and runs on Run", async ($, on) => {
+  const seen = setup(on, { answer: "Run" });
   const out = await $.tool.call({ tool: "Bash", command: "git reset --hard HEAD~1" });
   expect(out).toEqual({ result: "ran" });
   expect(seen.asked.length).toBe(1);
@@ -45,15 +45,15 @@ test("a risky command waits for a question and runs on Выполнить", asyn
   expect(seen.notified).toBe(1);
 });
 
-test("a risky command is refused on Отменить", async ($, on) => {
-  const seen = setup(on, { answer: "Отменить" });
+test("a risky command is refused on Cancel", async ($, on) => {
+  const seen = setup(on, { answer: "Cancel" });
   const out = await $.tool.call({ tool: "Bash", command: "ENV=prod pytest tests/smoke" });
   expect(out.deny).toContain("did not approve");
   expect(seen.ran.length).toBe(0);
 });
 
 test("free text typed under Other refuses", async ($, on) => {
-  const seen = setup(on, { answer: "да, давай" });
+  const seen = setup(on, { answer: "yes, go ahead" });
   const out = await $.tool.call({ tool: "Bash", command: "rm -rf src" });
   expect(out.deny).toBeDefined();
   expect(seen.ran.length).toBe(0);
@@ -82,7 +82,7 @@ test("config file replaces the prod profile list", async ($, on) => {
 });
 
 test("/guard reports config and decisions", async ($, on) => {
-  setup(on, { answer: "Выполнить" });
+  setup(on, { answer: "Run" });
   on("command.register", () => ({ value: undefined }));
   on("session.start", () => ({ cwd: "/work/repo" }));
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work/repo" });

@@ -3,7 +3,7 @@
 //  deny  → the command never runs; Claude reads why (force-push to main,
 //          destructive aws on a prod profile, rm -rf ~).
 //  ask   → the session stops on a question ("Needs input" in agent view) and a
-//          system notification goes out; the command runs only on "Выполнить".
+//          system notification goes out; the command runs only on "Run".
 //  allow → passes on to Claude Code's usual permission check.
 //
 // Config: ~/.claude/claude-kit.json (shared with the status line). /guard shows
@@ -14,8 +14,8 @@
 
 import { classify, needsCurrentBranch, normalizeConfig } from "./rules.mjs";
 
-const RUN = "Выполнить";
-const CANCEL = "Отменить";
+const RUN = "Run";
+const CANCEL = "Cancel";
 const MAX_LOG = 15;
 
 let config = null;
@@ -68,7 +68,7 @@ async function guardBash($, e, next) {
 
   if (verdict.action === "deny") {
     remember("deny", verdict.label);
-    $.ui.toast(`prod-guard: заблокировал ${verdict.label}`);
+    $.ui.toast(`prod-guard: blocked ${verdict.label}`);
     return {
       deny: `prod-guard blocked this command and it did not run: ${verdict.reason}. Command: ${command}. Do not retry it or work around it; explain to the user what you wanted to do and let them run it themselves if they really need to.`,
     };
@@ -76,14 +76,14 @@ async function guardBash($, e, next) {
 
   // ask: stop and wait for the person.
   try {
-    await $.ui.notify(`${verdict.label}: ${verdict.reason}`, { title: "prod-guard ждёт ответа" });
+    await $.ui.notify(`${verdict.label}: ${verdict.reason}`, { title: "prod-guard needs your answer" });
   } catch {
     // no notification channel; the question below still shows
   }
   let answer = CANCEL;
   try {
     answer = await $.ui.ask(
-      `prod-guard: ${verdict.reason}.\n\n${command}\n\nВыполнить эту команду?`,
+      `prod-guard: ${verdict.reason}.\n\n${command}\n\nRun this command?`,
       { header: "prod-guard", options: [RUN, CANCEL] },
     );
   } catch {
