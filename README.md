@@ -28,7 +28,7 @@ What `install.sh` does (safe to run again; it updates what is already installed)
 
 1. Creates `~/.claude/claude-kit.json` from `config.example.json` if the file does not exist yet. These are per-machine settings and are not tracked in git.
 2. Symlinks `~/.claude/statusline.sh` to the script in the repo and sets `statusLine` in `~/.claude/settings.json`. The old settings file is saved as `settings.json.bak.*`, and an existing `statusline.sh` of your own is moved to `statusline.sh.bak.*`.
-3. Adds the repo folder as the `gr-kit` marketplace and installs every mod from it (`prod-guard@gr-kit`, `reply-quote@gr-kit`, ...). To skip one, uninstall it afterwards: `claude plugin uninstall <mod>@gr-kit`.
+3. Adds the repo folder as the `gr-kit` marketplace and installs every mod from it (`prod-guard@gr-kit`, `reply-quote@gr-kit`, ...). To skip one, uninstall it afterwards: `claude plugin uninstall <mod>@gr-kit`. Running the installer again updates the mods you have and does not bring back the ones you removed (it keeps the list in `~/.claude/claude-kit-installed.txt`).
 
 Flags: `--no-statusline` (mods only), `--no-mods` (status line only).
 
@@ -61,12 +61,14 @@ After editing the file in an open session, run `/guard reload`. The status line 
 | Decision | Examples |
 |---|---|
 | **Block** (the command does not run; Claude gets an explanation) | force-push to `main`/`master`/`release/*`; deleting a protected branch on the remote (`git push --delete origin main`, `git push origin :main`); `git push --mirror`; destructive `aws` calls on a prod profile (`delete-*`, `terminate-*`, `stop-*`, `s3 rm/mv/rb`, `s3 sync --delete`, etc.); `rm -rf ~` or `/` |
-| **Ask** (the session waits: in agent view it shows under *Needs input*, plus a system notification) | force-push to other branches; deleting other branches on the remote; `git branch -D`; `git reset --hard`; `git clean -f`; `git checkout -f`, `git checkout -- <files>`, `git restore <files>`; `git stash drop/clear`; `rm -r` outside safe paths; changing `aws` calls on a prod profile; `ENV=prod pytest`, `BASE_URL=https://<prod> npx playwright test`; `curl -X POST/PUT/DELETE` against prod; `terraform apply/destroy`; `kubectl delete/apply` on a prod context |
+| **Ask** (the session waits: in agent view it shows under *Needs input*, plus a system notification) | force-push to other branches; deleting other branches on the remote; `git branch -D`; `git reset --hard`; `git clean -f`; `git checkout -f`, `git checkout -- <files>`, `git restore <files>`; `git stash drop/clear`; `git branch -f <protected>`, `git update-ref`, `git switch -f`; `rm -r` outside safe paths; changing `aws` calls on a prod profile; `ENV=prod pytest`, `BASE_URL=https://<prod> npx playwright test`; `curl -X POST/PUT/DELETE` against prod; `terraform apply/destroy`; `kubectl`/`helm` changes on a prod context (from `--context` or your current kube context); `psql`/`mysql`/`redis-cli` and other database clients against a prod host |
 | **Allow** | everything else, including reads from prod (`curl` GET, `aws ... describe/list/get`, `aws logs tail`) |
 
-The AWS profile is taken from `--profile`, from `AWS_PROFILE`/`AWS_DEFAULT_PROFILE` before the command, from an earlier `export AWS_PROFILE=...` in the same command, or from the session environment.
+The AWS profile is the first one found in `--profile`, `AWS_PROFILE`/`AWS_DEFAULT_PROFILE` before the command, an earlier `export AWS_PROFILE=...` in the same command, then the session environment. So `--profile staging` is not treated as prod even when the session profile is.
 
-If you answer "Run", the command then goes through Claude Code's normal permission check, so you may be asked a second time. Any other answer (including free text) cancels the command. If the mod itself breaks, the command does not run (fail closed).
+The guards look through wrappers and nested commands: `timeout`, `nice`, `sudo -u`, `caffeinate`, `xargs`, `bash -c '...'`, `eval`, `$(...)`, `find -exec`.
+
+The question says in plain words who wants to run the command (Claude or which subagent), the command itself, why you are asked and what each button does. If you answer "Run", the command then goes through Claude Code's normal permission check, so you may be asked a second time. "Cancel" cancels it. If you type a question instead, the command is cancelled and Claude gets your text and answers it first; a subagent stops and returns the answer as its report. If the mod itself breaks, the command does not run (fail closed).
 
 `/guard` in a session shows the loaded rules and recent decisions.
 
@@ -94,11 +96,11 @@ These commands are refused unless your **latest message** asks for that action:
 
 | Action | Commands | Words that approve it |
 |---|---|---|
-| commit | `git commit`, `merge`, `rebase`, `reset` that moves HEAD, `cherry-pick`, `revert`, `am`, `tag` | "commit", "закоммить", "коммить", "зафиксируй" |
+| commit | `git commit`, `commit-tree`, `merge`, `rebase`, `reset` that moves HEAD, `cherry-pick`, `revert`, `am`, `tag`, `update-ref`, `branch -f` | "commit", "закоммить", "коммить", "зафиксируй" |
 | push | `git push`, `gh pr merge`, `gh release create` | "push", "запушь" |
-| publish | `gh pr create/comment/review/edit`, `gh issue create/comment`, `gh api` with POST/PATCH/PUT/DELETE | "post", "publish", "запости", "опубликуй", "оставь ревью", "create a PR", "создай PR" |
+| publish | `gh pr create/comment/review/edit`, `gh issue create/comment`, `gh repo create/delete/archive`, `gh release delete`, `gh workflow run`, `gh secret set`, `gh api` with POST/PATCH/PUT/DELETE, `curl` writes to the GitHub or GitLab API | "post", "publish", "запости", "опубликуй", "оставь ревью", "create a PR", "создай PR" |
 
-Approval is per action: "commit" does not allow a push, and "push" does not allow committing. A negation is not approval ("не коммить", "don't commit"). A turn started by a notification rather than by you clears it.
+Approval is per action: "commit" does not allow a push, and "push" does not allow committing. Only a request counts: "commit", "fix the test and commit", "can you commit?", "закоммить", "можешь закоммитить?". A question ("did you commit?"), a mention ("the commit message", "pre-commit hook"), a negation ("no need to push", "не пушь") and quoted text (lines starting with `>`, code in backticks) are not approval. A turn started by a notification rather than by you clears it.
 
 Even when approved, a command is refused if its message (including a `-F` / `--body-file` file) has a `Co-Authored-By` / "Generated with Claude Code" line or Cyrillic text. Claude Code is also told not to add attribution in the first place.
 
@@ -106,27 +108,29 @@ Even when approved, a command is refused if its message (including a `-F` / `--b
 
 Before the call runs, a question (Allow / Deny) when Claude:
 
-- reads or edits `.env*` (not `.env.example`), `*.pem`, `*.key`, SSH private keys, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.docker/config.json`, `~/.kube/config`, `~/.npmrc`, `.netrc`, `service-account*.json` and the like;
-- runs a command that would print them (`cat .env`, `git add .env`, `python app.py < .env`), dumps the environment (`env`, `printenv`) or echoes a variable named like a secret (`echo $GITHUB_TOKEN`);
+- reads or edits `.env*` (not `.env.example`), `.envrc`, `*.pem`, `*.key`, `*.tfvars`, `secrets.yaml`, SSH private keys, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.config/gcloud/*.json`, `~/.docker/config.json`, `~/.kube/config`, `~/.npmrc`, `.netrc`, `service-account*.json` and the like;
+- runs a command that would print them (`cat .env`, `git add .env`, `git show HEAD:.env`, `python app.py < .env`, `curl -d @.env`), dumps the environment (`env`, `printenv`, `export`), echoes a variable named like a secret (`echo $GITHUB_TOKEN`) or prints a credential by design (`gh auth token`, `aws configure get aws_secret_access_key`, `kubectl get secret -o yaml`, `vault kv get`, `op read`, `sops -d`, keychain `security ... -w`);
 - puts a literal credential (GitHub, Anthropic, OpenAI, AWS, Slack, Google, GitLab, npm, Stripe keys, private key blocks) into a file or a command.
 
-`ls`, `cp`, `rm`, `source .env` and the like go through: they do not show the contents.
+Commands that use a secret without showing it go through: `ls`, `cp`, `rm`, `source .env`, `echo .env >> .gitignore`, `git rm --cached .env`, `ssh -i key`, `docker --env-file .env`, `curl --cacert`. The AWS documentation key `AKIA…EXAMPLE` is not treated as a credential.
+
+The question says in plain words who asks (Claude or which subagent), what it wants to do with the command or file (keys are shown masked, like `AKIA…XZ4K`), why you are asked, and what Allow and Deny do. You also get a system notification, so a background subagent waiting on it does not stall unnoticed. If you type a question instead of picking a button, Claude gets your text and answers it.
 
 ## What test-feedback does
 
-- A test run (`pytest`, `playwright test`, `jest`, `vitest`, `go test`, `npm test`, ...) longer than 150 lines reaches Claude as the failures, errors and summary only. The full output is saved under `$TMPDIR/claude-kit/` and the path is in the first line.
+- A test run (`pytest`, `playwright test`, `jest`, `vitest`, `go test`, `cargo test`, `make test`, `./gradlew test`, `tox`, `npm test`, ...) longer than 150 lines reaches Claude as the failures, errors and summary only. The full output is saved under `$TMPDIR/claude-kit/` and the path is in the first line.
 - After Claude edits a file, it is told which tests cover it (found with `git ls-files`: `test_<name>.py`, `<name>.test.ts`, `<name>.spec.ts`, ...) and the command to run them. Once per file per prompt.
 
 ## What done-notify does
 
 - When a turn of at least 30 seconds ends (`doneNotify.afterSeconds`), a system notification titled `repo · branch` with the first line of the answer and how long it took.
-- When Claude asks you a question, a notification with the question.
+- When Claude or a subagent asks you a question, a notification with the question. Questions from prod-guard and secrets-guard already send their own, so you get one, not two.
 
-It uses your usual notification channel (`preferredNotifChannel`). Interrupted turns and subagents stay quiet.
+It uses your usual notification channel (`preferredNotifChannel`). Interrupted turns and finished subagents stay quiet. Changes to `doneNotify.afterSeconds` apply from the next turn.
 
 ## What ticket-context does
 
-On the first prompt of a session (and again after the branch changes), the ticket the branch names is added to what Claude reads: title, status, type, link and description (cut to 3,000 characters), marked as data rather than instructions.
+On the first prompt of a session (and again after the branch changes), the ticket the branch names is added to what Claude reads: title, status, type, link and description (cut to 3,000 characters), marked as data rather than instructions. After `/clear` it is added again. Names that only look like keys (`UTF-8`, `SHA-256`, `ISO-8601`) and dates or versions (`release/2024-11-28`, `release/1.2.3`) are not tickets. A lookup that fails is not retried for 10 minutes, and one that takes longer than 4 seconds is dropped, so a ticket tracker behind a VPN that is off does not slow your prompts.
 
 | Branch | Looked up in | Needs |
 |---|---|---|
@@ -166,7 +170,7 @@ While subagents run, each gets a row above the prompt, with a spinner:
 ⠹ Review claude-kit repo · general-purpose · 2m14s · 37 tools · 12.3k tok · Read rules.mjs
 ```
 
-The task, the agent type, how long it has run, its tool calls and tokens so far, and its latest action. A finished agent shows `✔` (or `✘` if it failed) for a few seconds, then its row goes. When there are more agents than rows, the rest are counted (`+2 more agents`). Nothing is added to Claude's context.
+The task, the agent type, how long it has run, its tool calls and tokens so far, and its latest action. A finished agent shows `✔` (`✘` if it failed, `■` if you stopped it) for a few seconds, then its row goes. When there are more agents than rows, the rest are counted (`+2 more agents`). Nothing is added to Claude's context.
 
 ## Status line
 

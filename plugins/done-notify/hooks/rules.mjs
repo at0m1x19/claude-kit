@@ -19,6 +19,6 @@ export function turnNotice(e, afterSeconds) {
 }
 
 export function afterSecondsFrom(raw) {
-  const n = Number(raw?.doneNotify?.afterSeconds);
-  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_AFTER_SECONDS;
+  const n = raw?.doneNotify?.afterSeconds;
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : DEFAULT_AFTER_SECONDS;
 }

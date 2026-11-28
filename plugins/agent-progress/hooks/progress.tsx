@@ -11,13 +11,22 @@ const TICK_MS = 120
 const POLL_EVERY = 8
 
 const seen = new Map<string, { tools: number; last: string }>()
+const STALE_MS = 2000
+
 let timer: { cancel: () => void } | null = null
 let ticks = 0
+let lastTick = 0
 
 export const register: Register = (on) => {
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    if ((await read($, rows)).length > 0) void start($)
+    return started
+  })
+
   on('agent.spawn', async ($, e, next) => {
     const spawned = await next(e)
-    start($)
+    void start($)
     return spawned
   })
 
@@ -25,12 +34,13 @@ export const register: Register = (on) => {
     if (e.agentId !== undefined) {
       const s = seen.get(e.agentId) ?? { tools: 0, last: '' }
       seen.set(e.agentId, { tools: s.tools + 1, last: describeCall(String(e.tool), e as unknown as Record<string, unknown>) })
-      start($)
+      void start($)
     }
     return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) return next(e)
     const list = await read($, rows)
     if (list.length === 0) return next(e)
     const f = await read($, frame)
@@ -44,7 +54,7 @@ export const register: Register = (on) => {
           const { mark, text } = rowText(r, f, t)
           return (
             <Box key={r.id}>
-              <Text color={r.state === 'failed' ? 'error' : r.state === 'done' ? 'success' : 'claude'}>{mark} </Text>
+              <Text color={r.state === 'failed' ? 'error' : r.state === 'done' ? 'success' : r.state === 'stopped' ? 'warning' : 'claude'}>{mark} </Text>
               <Text dimColor={r.state !== 'running'} wrap="truncate-end">{text}</Text>
             </Box>
           )
@@ -55,17 +65,26 @@ export const register: Register = (on) => {
   })
 }
 
-function start($: EngineInterface) {
-  if (timer) return
+async function start($: EngineInterface) {
+  const t = await $.clock.now()
+  if (timer && t - lastTick < STALE_MS) return
+  timer?.cancel()
   ticks = 0
+  lastTick = t
   timer = $.clock.every(TICK_MS, () => {
-    void tick($)
+    tick($).catch(() => stop())
   })
+}
+
+function stop() {
+  timer?.cancel()
+  timer = null
 }
 
 async function tick($: EngineInterface) {
   ticks += 1
   const t = await $.clock.now()
+  lastTick = t
   await update($, frame, (n) => (n ?? 0) + 1)
   await update($, now, () => t)
   if (ticks % POLL_EVERY !== 1) return
@@ -73,8 +92,7 @@ async function tick($: EngineInterface) {
   const merged = mergeRows(await read($, rows), listed, seen, t)
   await update($, rows, () => merged)
   if (merged.length === 0) {
-    timer?.cancel()
-    timer = null
+    stop()
     seen.clear()
   }
 }

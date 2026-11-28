@@ -1,5 +1,5 @@
 import { expect, test } from "claude-code/testing";
-import { headline, turnNotice } from "../hooks/rules.mjs";
+import { afterSecondsFrom, headline, turnNotice } from "../hooks/rules.mjs";
 
 function setup(on, config: object | null = null) {
   const sent: { text: string; title?: string }[] = [];
@@ -47,4 +47,9 @@ test("a question notifies", async ($, on) => {
 test("headline and notice text", async () => {
   expect(headline("\n\n- **Fixed** the [login](http://x) test\nmore")).toBe("Fixed the login test");
   expect(turnNotice(turn({ reason: "error" }), 30)).toBe("Stopped on an error after 2 min.");
+});
+
+test("a blank or wrong-typed afterSeconds keeps the default", async () => {
+  for (const v of [null, "", [], "10", true]) expect(afterSecondsFrom({ doneNotify: { afterSeconds: v } })).toBe(30);
+  expect(afterSecondsFrom({ doneNotify: { afterSeconds: 0 } })).toBe(0);
 });

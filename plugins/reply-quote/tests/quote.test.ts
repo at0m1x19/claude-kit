@@ -100,3 +100,12 @@ test("tool output counts as part of the conversation", async ($, on) => {
   const box = await $.prompt.edit(paste("", "FAILED tests/test_login.py::test_redirect - TimeoutError"));
   expect(box.text).toBe("> FAILED tests/test_login.py::test_redirect - TimeoutError\n");
 });
+
+test("a background notification between paste and Enter does not eat the quote", async ($, on) => {
+  setup(on);
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  const box = await $.prompt.edit(paste("", SELECTION));
+  await $.prompt.submit({ text: "<task-notification>agent done</task-notification>", origin: { kind: "task-notification" } });
+  const sent = await $.prompt.submit({ text: `${box.text}what if the laptop sleeps?`, origin: { kind: "composer" } });
+  expect(sent.context?.[0]).toContain("replying inline");
+});

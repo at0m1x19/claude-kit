@@ -36,7 +36,7 @@ export function mergeRows(prev: readonly AgentRow[], listed: readonly Listed[], 
     const before = prev.find((r) => r.id === a.id)
     const running = a.status === 'running' || a.status === 'pending' || a.status === 'waiting'
     if (!running && !before) continue
-    const state: AgentRow['state'] = running ? 'running' : a.status === 'completed' || a.status === 'idle' ? 'done' : 'failed'
+    const state: AgentRow['state'] = running ? 'running' : a.status === 'completed' || a.status === 'idle' ? 'done' : a.status === 'killed' ? 'stopped' : 'failed'
     const endedAt = state === 'running' ? undefined : before?.endedAt ?? now
     if (endedAt !== undefined && now - endedAt > KEEP_FINISHED_MS) continue
     const s = seen.get(a.id)
@@ -56,7 +56,7 @@ export function mergeRows(prev: readonly AgentRow[], listed: readonly Listed[], 
 }
 
 export function rowText(r: AgentRow, frame: number, now: number): { mark: string; text: string } {
-  const mark = r.state === 'running' ? (FRAMES[frame % FRAMES.length] ?? '•') : r.state === 'done' ? '✔' : '✘'
+  const mark = r.state === 'running' ? (FRAMES[frame % FRAMES.length] ?? '•') : r.state === 'done' ? '✔' : r.state === 'stopped' ? '■' : '✘'
   const took = elapsed((r.endedAt ?? now) - r.startedAt)
   const parts = [r.title, r.type, took, `${r.tools} tool${r.tools === 1 ? '' : 's'}`, tokens(r.tokens)]
   if (r.state === 'running') parts.push(r.last)

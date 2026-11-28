@@ -43,3 +43,11 @@ test('no agents, no band', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /agents/ })).toBeUndefined()
   await ui.unmount()
 })
+
+test("an agent stopped by the user is marked stopped, not failed", async () => {
+  const listed = [{ id: "a1", description: "Review", type: "general-purpose", status: "killed", startTime: 0, tokenCount: 10 }]
+  const prev = [{ id: "a1", title: "Review", type: "general-purpose", startedAt: 0, tools: 3, tokens: 5, last: "Read x", state: "running" as const }]
+  const [row] = mergeRows(prev, listed, new Map(), 1000)
+  expect(row.state).toBe("stopped")
+  expect(rowText(row, 0, 1000).mark).toBe("■")
+})

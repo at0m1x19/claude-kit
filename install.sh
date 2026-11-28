@@ -11,6 +11,7 @@ KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLAUDE_DIR="$HOME/.claude"
 SETTINGS="$CLAUDE_DIR/settings.json"
 CONFIG="$CLAUDE_DIR/claude-kit.json"
+INSTALLED_LIST="$CLAUDE_DIR/claude-kit-installed.txt"
 MARKETPLACE="gr-kit"
 PLUGINS="prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress"
 MIN_VERSION="2.1.287"
@@ -40,7 +41,7 @@ version_ge() {
     for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
     exit 0 }'
 }
-VERSION=$(claude --version 2>/dev/null | awk '{print $1}')
+VERSION=$(claude --version 2>/dev/null | awk '{print $1}' || true)
 if ! version_ge "${VERSION:-0.0.0}" "$MIN_VERSION"; then
   warn "Claude Code $VERSION is older than $MIN_VERSION: mods will not load. Run: claude update"
 fi
@@ -68,8 +69,8 @@ if [ $DO_STATUS -eq 1 ]; then
     fi
     ln -s "$SCRIPT" "$LINK"
   fi
-  [ -e "$SETTINGS" ] || echo '{}' > "$SETTINGS"
-  jq empty "$SETTINGS" 2>/dev/null || die "$SETTINGS is not valid JSON; fix it and run again"
+  [ -s "$SETTINGS" ] || echo '{}' > "$SETTINGS"
+  jq -e 'type == "object"' "$SETTINGS" >/dev/null 2>&1 || die "$SETTINGS is not a JSON object; fix it and run again"
   CURRENT=$(jq -r '.statusLine.command // ""' "$SETTINGS")
   # shellcheck disable=SC2088  # compares the literal string stored in settings.json
   if [ "$CURRENT" != "~/.claude/statusline.sh" ]; then
@@ -88,7 +89,15 @@ fi
 
 # ---- mods -----------------------------------------------------------
 if [ $DO_GUARD -eq 1 ]; then
-  if claude plugin marketplace list --json 2>/dev/null | jq -e --arg m "$MARKETPLACE" 'any(.[]; .name == $m)' >/dev/null; then
+  MOVED=0
+  MP_PATH=$(claude plugin marketplace list --json 2>/dev/null | jq -r --arg m "$MARKETPLACE" '.[] | select(.name == $m) | .path // .installLocation // ""' || true)
+  if [ -n "$MP_PATH" ] && [ "$MP_PATH" != "$KIT_DIR" ]; then
+    warn "marketplace $MARKETPLACE pointed at $MP_PATH; moving it to $KIT_DIR"
+    claude plugin marketplace remove "$MARKETPLACE" >/dev/null
+    MP_PATH=""
+    MOVED=1
+  fi
+  if [ -n "$MP_PATH" ]; then
     say "updating marketplace $MARKETPLACE"
     claude plugin marketplace update "$MARKETPLACE" >/dev/null
   else
@@ -96,17 +105,26 @@ if [ $DO_GUARD -eq 1 ]; then
     claude plugin marketplace add "$KIT_DIR" >/dev/null
   fi
   INSTALLED=$(claude plugin list --json 2>/dev/null || echo '[]')
+  touch "$INSTALLED_LIST"
+  SKIPPED=""
   for name in $PLUGINS; do
     id="$name@$MARKETPLACE"
     if printf '%s' "$INSTALLED" | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null 2>&1; then
       say "updating $id"
       claude plugin update "$id" >/dev/null || warn "update failed; try: claude plugin update $id"
+      grep -qx "$name" "$INSTALLED_LIST" || echo "$name" >> "$INSTALLED_LIST"
+    elif [ "$MOVED" -eq 0 ] && grep -qx "$name" "$INSTALLED_LIST"; then
+      SKIPPED="$SKIPPED $name"
     else
       say "installing $id"
       claude plugin install "$id" >/dev/null
+      grep -qx "$name" "$INSTALLED_LIST" || echo "$name" >> "$INSTALLED_LIST"
     fi
   done
-  ok "mods installed: $PLUGINS (check in a session: /plugin → Installed, /guard, /quote)"
+  ok "mods installed or updated (check in a session: /plugin → Installed, /guard, /quote)"
+  if [ -n "$SKIPPED" ]; then
+    warn "not reinstalled, you removed them:$SKIPPED (to get one back: claude plugin install <name>@$MARKETPLACE)"
+  fi
 fi
 
 echo

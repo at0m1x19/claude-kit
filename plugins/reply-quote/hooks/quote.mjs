@@ -60,7 +60,7 @@ export function register(on) {
   // paste then lands as is and is never lost.
 
   on("prompt.submit", async ($, e, next) => {
-    if (!quotedInDraft) {
+    if (!quotedInDraft || e.isMeta || e.command || (e.origin !== undefined && e.origin.kind !== "composer")) {
       return next(e);
     }
     quotedInDraft = false;

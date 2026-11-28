@@ -1,4 +1,5 @@
 const MAX_DESCRIPTION = 3000;
+const NOT_TICKETS = new Set(["UTF", "SHA", "ISO", "RFC", "MD", "AES", "RSA", "HTTP", "TLS", "SSL", "IPV", "X", "ES", "ECMA", "PEP", "CVE", "GPT", "H", "MP", "UTC", "GMT", "WIN", "IE", "CSS", "HTML", "S", "BASE", "PR"]);
 
 /** The ticket a branch names: a Jira/Linear key or a GitHub issue number; null when none. */
 export function ticketFromBranch(branch, projects = []) {
@@ -6,8 +7,11 @@ export function ticketFromBranch(branch, projects = []) {
   const last = b.split("/").pop();
   const keys = [...b.matchAll(/(?:^|[/_-])([A-Za-z][A-Za-z0-9]{1,9}-\d+)(?=$|[/_-])/g)].map((m) => m[1]);
   const wanted = projects.map((p) => p.toUpperCase());
-  const key = keys.find((k) => (wanted.length > 0 ? wanted.includes(k.split("-")[0].toUpperCase()) : /^[A-Z][A-Z0-9]+-\d+$/.test(k)));
+  const key = keys.find((k) => (wanted.length > 0
+    ? wanted.includes(k.split("-")[0].toUpperCase())
+    : /^[A-Z][A-Z0-9]+-\d+$/.test(k) && !NOT_TICKETS.has(k.split("-")[0])));
   if (key) return { kind: "key", id: key.toUpperCase() };
+  if (/^\d{4}[-_.]\d{1,2}([-_.]\d{1,2})?$/.test(last) || /^v?\d+\.\d+/.test(last)) return null;
   const issue = /^(?:issue-|gh-|#)?(\d+)(?:[-_]|$)/.exec(last);
   return issue ? { kind: "github", id: issue[1] } : null;
 }

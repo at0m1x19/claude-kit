@@ -1,7 +1,10 @@
 import { base64, contextBlock, parseManual, ticketFromBranch } from "./rules.mjs";
 
 const USER_ORIGINS = new Set(["composer", "bridge", "sdk"]);
+const MISS_TTL_MS = 10 * 60 * 1000;
+const LOOKUP_TIMEOUT_MS = 4000;
 const cache = new Map();
+const misses = new Map();
 let pinned = null;
 let off = false;
 let lastSent = null;
@@ -17,6 +20,11 @@ export function register(on) {
     return next(e);
   });
 
+  on("session.end", async ($, e, next) => {
+    if (e.reason === "clear") lastSent = null;
+    return next(e);
+  });
+
   on("command.run", { command: "ticket" }, async ($, e) => {
     const arg = String(e.args ?? "").trim();
     if (arg === "off" || arg === "on") {
@@ -24,13 +32,15 @@ export function register(on) {
       return { text: `ticket-context ${arg}` };
     }
     if (arg) {
-      pinned = parseManual(arg);
+      const ref = parseManual(arg);
+      if (!ref) return { text: `not a ticket: ${arg} (use QA-123 or #123)${pinned ? `; still pinned: ${pinned.id}` : ""}` };
+      pinned = ref;
       lastSent = null;
-      if (!pinned) return { text: `not a ticket: ${arg} (use QA-123 or #123)` };
+      misses.delete(ref.id);
     }
     const ref = pinned ?? (await branchTicket($));
     if (!ref) return { text: "no ticket in the branch name; pin one with /ticket QA-123 or /ticket #123" };
-    const t = await load($, ref);
+    const t = await load($, ref, true);
     return { text: t ? contextBlock(t) : `${ref.id}: could not load it (${await sourceHint($, ref)})` };
   });
 
@@ -53,21 +63,28 @@ async function branchTicket($) {
   return ticketFromBranch(git.stdout.trim(), projects);
 }
 
-async function load($, ref) {
+async function load($, ref, force = false) {
   if (cache.has(ref.id)) return cache.get(ref.id);
+  const now = await $.clock.now().catch(() => 0);
+  if (!force && now - (misses.get(ref.id) ?? -Infinity) < MISS_TTL_MS) return null;
   let t = null;
   try {
-    t = ref.kind === "github" ? await fromGitHub($, ref.id) : (await fromJira($, ref.id)) ?? (await fromLinear($, ref.id));
+    t = await Promise.race([lookup($, ref), $.clock.sleep(LOOKUP_TIMEOUT_MS).then(() => null, () => new Promise(() => {}))]);
   } catch {
     t = null;
   }
   if (t) cache.set(ref.id, t);
+  else misses.set(ref.id, now);
   return t;
+}
+
+async function lookup($, ref) {
+  return ref.kind === "github" ? fromGitHub($, ref.id) : (await fromJira($, ref.id)) ?? (await fromLinear($, ref.id));
 }
 
 async function fromGitHub($, number) {
   const cwd = await $.session.cwd();
-  const gh = await $.process.run(["gh", "issue", "view", number, "--json", "number,title,body,state,url,labels"], { cwd, timeoutMs: 10000 });
+  const gh = await $.process.run(["gh", "issue", "view", number, "--json", "number,title,body,state,url,labels"], { cwd, timeoutMs: LOOKUP_TIMEOUT_MS });
   if (gh.exitCode !== 0) return null;
   const j = JSON.parse(gh.stdout);
   return { id: `#${j.number}`, title: j.title, status: j.state, type: j.labels?.map((l) => l.name).join(", "), url: j.url, description: j.body, source: "GitHub" };

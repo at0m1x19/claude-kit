@@ -18,31 +18,34 @@ RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; BLU=$'\033[34m'; MAG=$'\033[3
 US=$'\x1f'
 IFS="$US" read -r MODEL EFFORT CWD PROJ REPO GITWT WTNAME WTBRANCH SNAME PRNUM PRSTATE \
   CTX COST H5 H5RESET D7 SPCT SUSD SLIM SPER <<EOF
-$(printf '%s' "$input" | jq -r '[
-  (.model.display_name // .model.id // "?"),
-  (.effort.level // ""),
-  (.workspace.current_dir // .cwd // ""),
-  (.workspace.project_dir // ""),
-  (.workspace.repo.name // ""),
-  (.workspace.git_worktree // ""),
-  (.worktree.name // ""),
-  (.worktree.branch // ""),
-  (.session_name // ""),
-  (.pr.number // "" | tostring),
-  (.pr.review_state // ""),
-  (.context_window.used_percentage // 0 | floor | tostring),
-  (.cost.total_cost_usd // 0 | tostring),
-  (.rate_limits.five_hour.used_percentage // "" | if . == "" then "" else (floor|tostring) end),
-  (.rate_limits.five_hour.resets_at // "" | if type == "number" then (floor | tostring)
-    elif . == "" or test("^[0-9]+$") then .
-    else (sub("\\.[0-9]+"; "") | sub("(\\+00:?00)$"; "Z") | try (fromdateiso8601 | tostring) catch "") end),
-  (.rate_limits.seven_day.used_percentage // "" | if . == "" then "" else (floor|tostring) end),
-  (.rate_limits.spend_limit.used_percentage // "" | if . == "" then "" else (floor|tostring) end),
-  (.rate_limits.spend_limit.used_usd // "" | if . == "" then "" else (floor|tostring) end),
-  (.rate_limits.spend_limit.limit_usd // "" | if . == "" then "" else (floor|tostring) end),
-  (.rate_limits.spend_limit.period // "")
+$(printf '%s' "$input" | jq -r 'def f(x): (try x catch "") | if . == null then "" else tostring end;
+  def pct(x): f(x | if type == "number" then floor elif type == "string" and test("^[0-9.]+$") then (tonumber | floor) else "" end);
+  [
+  f(.model | if type == "object" then (.display_name // .id // "?") elif type == "string" then . else "?" end),
+  f(.effort.level // ""),
+  f(.workspace.current_dir // .cwd // ""),
+  f(.workspace.project_dir // ""),
+  f(.workspace.repo.name // ""),
+  f(.workspace.git_worktree // ""),
+  f(.worktree.name // ""),
+  f(.worktree.branch // ""),
+  f(.session_name // ""),
+  f(.pr.number // ""),
+  f(.pr.review_state // ""),
+  (pct(.context_window.used_percentage) | if . == "" then "0" else . end),
+  f(.cost.total_cost_usd // 0 | if type == "number" then . elif type == "string" and test("^[0-9.]+$") then tonumber else 0 end),
+  pct(.rate_limits.five_hour.used_percentage),
+  f(.rate_limits.five_hour.resets_at // "" | if type == "number" then floor
+    elif type != "string" or . == "" or test("^[0-9]+$") then .
+    else (sub("\\.[0-9]+"; "") | sub("(\\+00:?00)$"; "Z") | try fromdateiso8601 catch "") end),
+  pct(.rate_limits.seven_day.used_percentage),
+  pct(.rate_limits.spend_limit.used_percentage),
+  pct(.rate_limits.spend_limit.used_usd),
+  pct(.rate_limits.spend_limit.limit_usd),
+  f(.rate_limits.spend_limit.period // "")
 ] | join("\u001f")' 2>/dev/null)
 EOF
+MODEL=${MODEL:-?}; CTX=${CTX:-0}
 
 # green < 50, yellow < 80, red >= 80
 pct_color() {
@@ -109,12 +112,14 @@ if [ -n "$AWS_PROFILE" ]; then
   fi
   IS_PROD=0
   LOWER=$(printf '%s' "$AWS_PROFILE" | tr '[:upper:]' '[:lower:]')
+  set -f
   for p in $PRODS; do
     p=$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')
     case "-$(printf '%s' "$LOWER" | tr '_.:/' '----')-" in
       *"-$p-"*) IS_PROD=1 ;;
     esac
   done
+  set +f
   if [ $IS_PROD -eq 1 ]; then
     L1="$L1 ${DIM}·${R} ${B}${RED}aws:${AWS_PROFILE}${R}"
   else

@@ -72,7 +72,7 @@ export const register: Register = (on) => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (!(await read($, isLong)) || (await read($, style)) === 'off') return next(e)
+    if (e.props.hasSurvey || !(await read($, isLong)) || (await read($, style)) === 'off') return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
     return (
       <Box>

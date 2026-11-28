@@ -22,7 +22,7 @@ test("the context block marks the ticket as data and cuts long text", async () =
   expect(block.length).toBeLessThan(3400);
 });
 
-function setup(on, branch: string, env: Record<string, string> = {}) {
+function setup(on, branch: string, env: Record<string, string> = {}, ok = true) {
   const fetched: string[] = [];
   on("command.register", () => ({ value: undefined }));
   on("session.start", () => ({ cwd: "/repo" }));
@@ -33,7 +33,7 @@ function setup(on, branch: string, env: Record<string, string> = {}) {
     : { value: { exitCode: 0, stdout: JSON.stringify({ number: 123, title: "Flaky login", body: "Steps...", state: "OPEN", url: "https://gh/123", labels: [{ name: "bug" }] }), stderr: "" } }));
   on("http.fetch", ($, e) => {
     fetched.push(e.url);
-    return { value: { ok: true, status: 200, headers: {}, text: JSON.stringify({ fields: { summary: "Checkout breaks", status: { name: "To Do" }, issuetype: { name: "Bug" }, description: "Repro: ..." } }) } };
+    return { value: { ok, status: ok ? 200 : 404, headers: {}, text: JSON.stringify({ fields: { summary: "Checkout breaks", status: { name: "To Do" }, issuetype: { name: "Bug" }, description: "Repro: ..." } }) } };
   });
   on("prompt.submit", ($, e) => ({ text: e.text, context: e.context }));
   return fetched;
@@ -67,4 +67,32 @@ test("/ticket shows it and /ticket off stops it", async ($, on) => {
   expect((await $.command.run({ command: "ticket", args: "" })).text).toContain("Flaky login");
   await $.command.run({ command: "ticket", args: "off" });
   expect((await say($, "x")).context).toBeUndefined();
+});
+
+test("version, date and encoding names are not tickets", async () => {
+  for (const b of ["UTF-8-fix", "fix/SHA-256-hash", "fix-ISO-8601-dates", "release/2024-11-28", "release/1.2.3"]) {
+    expect(`${b} → ${JSON.stringify(ticketFromBranch(b))}`).toBe(`${b} → null`);
+  }
+});
+
+test("a failed lookup is not retried on every prompt", async ($, on) => {
+  const fetched = setup(on, "WEB-42-checkout", { JIRA_BASE_URL: "https://acme.atlassian.net", JIRA_PAT: "p" }, false);
+  await say($, "one");
+  await say($, "two");
+  expect(fetched.length).toBe(1);
+});
+
+test("after /clear the ticket is sent again", async ($, on) => {
+  setup(on, "WEB-42-checkout", { JIRA_BASE_URL: "https://acme.atlassian.net", JIRA_PAT: "p" });
+  on("session.end", ($, e) => ({ sessionId: e.sessionId }));
+  expect((await say($, "one")).context?.[0]).toContain("WEB-42");
+  await $.session.end({ reason: "clear", sessionId: "s1" });
+  expect((await say($, "fresh start")).context?.[0]).toContain("WEB-42");
+});
+
+test("a mistyped /ticket keeps the pin", async ($, on) => {
+  setup(on, "main", { JIRA_BASE_URL: "https://acme.atlassian.net", JIRA_PAT: "p" });
+  await $.command.run({ command: "ticket", args: "QA-9" });
+  const out = await $.command.run({ command: "ticket", args: "QA9" });
+  expect(out.text).toContain("still pinned: QA-9");
 });

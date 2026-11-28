@@ -6,7 +6,7 @@ export type AgentRow = {
   tools: number
   tokens: number
   last: string
-  state: 'running' | 'done' | 'failed'
+  state: 'running' | 'done' | 'failed' | 'stopped'
   endedAt?: number
 }
 
