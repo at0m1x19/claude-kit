@@ -45,17 +45,36 @@ export function register(on) {
 }
 
 async function hold($, e, next, what, why) {
+  const who = await asker($, e);
+  try {
+    await $.ui.notify(`${who} wants to ${what}`, { title: "secrets-guard needs your answer" });
+  } catch {}
   let answer = DENY;
   try {
-    answer = await $.ui.ask(`secrets-guard: Claude wants to ${what}.\n${why}.\n\nAllow it this once?`, {
+    answer = await $.ui.ask(`secrets-guard: ${who} wants to ${what}.\n${why}.\n\nAllow it this once?`, {
       header: "secrets",
       options: [ALLOW, DENY],
     });
-  } catch {
-    // nobody to ask: refuse
-  }
+  } catch {}
   if (answer === ALLOW) return next(e);
+  const reply = answer === DENY ? "" : String(answer ?? "").trim();
+  if (reply) {
+    return {
+      deny: `secrets-guard: the user did not allow this (${what}: ${why}) and wrote instead: "${reply}". `
+        + "Answer them before anything else. If you are a subagent, stop your task now and give that answer as your final report, so the main session can relay it. "
+        + "Do not retry the call unless they allow it.",
+    };
+  }
   return {
     deny: `secrets-guard: the user did not allow this (${what}: ${why}). Do not retry it or work around it; if the task needs the value, ask the user to provide what is needed.`,
   };
+}
+
+async function asker($, e) {
+  if (e.agentId === undefined) return "Claude";
+  try {
+    const agent = (await $.agent.list()).find((a) => a.id === e.agentId);
+    if (agent?.description) return `Subagent "${agent.description}"`;
+  } catch {}
+  return "A subagent";
 }

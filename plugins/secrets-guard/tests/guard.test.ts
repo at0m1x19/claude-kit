@@ -43,3 +43,17 @@ test("ordinary calls pass without a question", async ($, on) => {
   expect(await $.tool.call({ tool: "Bash", command: "pytest -x" })).toEqual({ result: "ok" });
   expect(seen.asked.length).toBe(0);
 });
+
+test("a typed reply reaches Claude instead of a silent deny", async ($, on) => {
+  setup(on, "why do you need my AWS key?");
+  const out = await $.tool.call({ tool: "Read", file_path: "/repo/.env" });
+  expect(out.deny).toContain('wrote instead: "why do you need my AWS key?"');
+  expect(out.deny).toContain("final report");
+});
+
+test("the question names the subagent that asks", async ($, on) => {
+  const seen = setup(on);
+  on("agent.list", () => ({ value: [{ id: "a1", description: "Review claude-kit repo", subagentType: "general-purpose" }] }));
+  await $.tool.call({ tool: "Read", file_path: "/repo/.env", agentId: "a1" });
+  expect(seen.asked[0]).toContain('Subagent "Review claude-kit repo" wants to read');
+});

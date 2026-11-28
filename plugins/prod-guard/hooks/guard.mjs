@@ -74,29 +74,42 @@ async function guardBash($, e, next) {
     };
   }
 
-  // ask: stop and wait for the person.
+  const who = await asker($, e);
   try {
-    await $.ui.notify(`${verdict.label}: ${verdict.reason}`, { title: "prod-guard needs your answer" });
-  } catch {
-    // no notification channel; the question below still shows
-  }
+    await $.ui.notify(`${who}: ${verdict.label}: ${verdict.reason}`, { title: "prod-guard needs your answer" });
+  } catch {}
   let answer = CANCEL;
   try {
     answer = await $.ui.ask(
-      `prod-guard: ${verdict.reason}.\n\n${command}\n\nRun this command?`,
+      `prod-guard: ${who} wants to run this. ${verdict.reason}.\n\n${command}\n\nRun this command?`,
       { header: "prod-guard", options: [RUN, CANCEL] },
     );
-  } catch {
-    // dismissed, "Chat about this", or a -p run with nobody to ask: refuse
-  }
+  } catch {}
   if (answer === RUN) {
     remember("ran", verdict.label);
     return next(e);
   }
   remember("cancelled", verdict.label);
+  const reply = answer === CANCEL ? "" : String(answer ?? "").trim();
+  if (reply) {
+    return {
+      deny: `prod-guard held this command and the user did not approve it (${verdict.reason}). Command: ${command}. They wrote instead: "${reply}". `
+        + "Answer them before anything else. If you are a subagent, stop your task now and give that answer as your final report, so the main session can relay it. "
+        + "Do not retry the command unless they approve it.",
+    };
+  }
   return {
     deny: `prod-guard held this command and the user did not approve it (${verdict.reason}). Command: ${command}. Do not retry it unless the user asks you to.`,
   };
+}
+
+async function asker($, e) {
+  if (e.agentId === undefined) return "Claude";
+  try {
+    const agent = (await $.agent.list()).find((a) => a.id === e.agentId);
+    if (agent?.description) return `Subagent "${agent.description}"`;
+  } catch {}
+  return "A subagent";
 }
 
 async function ensureConfig($) {

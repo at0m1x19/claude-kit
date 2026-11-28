@@ -36,3 +36,8 @@ test("literal tokens", async () => {
   expect(tokensIn("token = os.environ['GITHUB_TOKEN']")).toEqual([]);
   expect(tokensIn("curl -H \"Authorization: Bearer $TOKEN\" https://api")).toEqual([]);
 });
+
+test("the AWS documentation example key is not a credential", () => {
+  expect(tokensIn("AKIA" + "IOSFODNN7EXAMPLE")).toEqual([]);
+  expect(tokensIn("AKIA" + "IOSFODNN7ABCDEFG")).toEqual(["AWS access key id"]);
+});

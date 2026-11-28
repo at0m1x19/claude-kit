@@ -54,7 +54,7 @@ const TOKENS = [
   ["GitHub token", /\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})/],
   ["Anthropic API key", /\bsk-ant-[A-Za-z0-9_-]{20,}/],
   ["OpenAI-style API key", /\bsk-(proj-)?[A-Za-z0-9_-]{32,}/],
-  ["AWS access key id", /\b(AKIA|ASIA)[0-9A-Z]{16}\b/],
+  ["AWS access key id", /\b(AKIA|ASIA)(?![0-9A-Z]{9}EXAMPLE\b)[0-9A-Z]{16}\b/],
   ["Slack token", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
   ["private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
   ["Google API key", /\bAIza[0-9A-Za-z_-]{35}/],
