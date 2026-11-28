@@ -15,7 +15,7 @@ export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'answer',
-      description: 'answer-mark: jump to the last answer; /answer frame|header|off sets its look, /answer mine on|off colours your messages',
+      description: 'answer-mark: jump to the last answer; /answer frame|header|off sets its look, /answer mine on|off frames your messages',
       argumentHint: '[frame|header|off|mine on|mine off]',
       immediate: true,
     })
@@ -32,7 +32,7 @@ export const register: Register = (on) => {
     if (mineArg) {
       await update($, mine, () => mineArg[1] === 'on')
       await $.store.set('mine', mineArg[1] === 'on')
-      return { text: `answer-mark: your messages ${mineArg[1] === 'on' ? 'in green' : 'as usual'}` }
+      return { text: `answer-mark: your messages ${mineArg[1] === 'on' ? 'in a green frame' : 'as usual'}` }
     }
     if (isStyle(arg)) {
       await update($, style, () => arg)
@@ -83,11 +83,11 @@ export const register: Register = (on) => {
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     if (!(await read($, mine)) || !USER_ORIGINS.has(e.props.origin.kind)) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
+    const drawn = await next(e)
+    const { Box } = $.ui.resolve(e)
     return (
-      <Box>
-        <Text color="success" bold>{'❯ '}</Text>
-        <Text color="success">{e.props.text}</Text>
+      <Box flexDirection="column" borderStyle="round" borderColor="success" paddingX={1}>
+        {drawn}
       </Box>
     )
   })

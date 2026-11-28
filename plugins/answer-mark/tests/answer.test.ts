@@ -82,18 +82,18 @@ test('/answer with nothing to jump to says so', async ($, on) => {
   expect((await $.command.run({ command: 'answer', args: '' })).text).toContain('no answer')
 })
 
-test('your own messages are drawn in green; /answer mine off restores them', async ($, on) => {
+test('your own messages get a green frame; /answer mine off restores them', async ($, on) => {
   setup(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const row = (kind) => ({ plugin: 'answer-mark', surface: 'terminal', component: 'UserMessage', props: { text: 'fix the login test', origin: { kind }, isExpanded: false } })
   const mineRow = await $.ui.mount(row('composer'))
-  expect(JSON.stringify(await mineRow.find({ type: 'Text' }))).toContain('success')
+  expect(JSON.stringify(await mineRow.find({ type: 'Box' }))).toContain('success')
   await mineRow.unmount()
   const note = await $.ui.mount(row('task-notification'))
-  expect(JSON.stringify(await note.find({ type: 'Text' }) ?? '')).not.toContain('success')
+  expect(JSON.stringify(await note.find({ type: 'Box' }) ?? '')).not.toContain('success')
   await note.unmount()
   await $.command.run({ command: 'answer', args: 'mine off' })
   const off = await $.ui.mount(row('composer'))
-  expect(JSON.stringify(await off.find({ type: 'Text' }) ?? '')).not.toContain('success')
+  expect(JSON.stringify(await off.find({ type: 'Box' }) ?? '')).not.toContain('success')
   await off.unmount()
 })

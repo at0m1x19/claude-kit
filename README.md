@@ -167,7 +167,7 @@ When a turn ends, its final answer gets a rounded frame with an **Answer** title
 - `/answer` scrolls back to the start of the last answer (in the fullscreen layout, `/tui fullscreen`).
 - After an answer longer than 30 lines, a **↑ Jump to the answer** button sits above the prompt until your next message.
 - `/answer header` draws only a title line above the answer instead of a frame, `/answer off` turns it off, `/answer frame` brings the frame back. The choice is remembered on this machine.
-- Your own messages are drawn in green with a `❯` mark, so you can find your questions when scrolling. `/answer mine off` turns that off, `/answer mine on` back on.
+- Your own messages get a green rounded frame, so you can find your questions when scrolling. `/answer mine off` turns that off, `/answer mine on` back on.
 
 It only changes what is drawn: Claude reads nothing extra and the transcript is unchanged.
 
