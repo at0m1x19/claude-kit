@@ -19,13 +19,52 @@ export function formatterFor(path) {
 
 const DIRECTIVE = /^(#!|#\s*-\*-|#\s*(noqa|type:|pragma|fmt:|pylint:|mypy:|ruff:|isort:|shellcheck|nosec)|\/\/\s*(@ts-|eslint|prettier-ignore|biome-ignore|go:|nolint|#region|#endregion|swiftlint|\/\s*<reference)|\/\*\s*(eslint|global|istanbul|webpack|@vite|prettier-ignore))/i;
 
-/** The comment text of a whole-line comment, or null when the line is code or a tool directive. */
-function lineComment(line, style) {
-  const t = line.trim();
-  if (DIRECTIVE.test(t)) return null;
-  if (style === "hash") return t.startsWith("#") ? t.replace(/^#+\s?/, "") : null;
-  if (/^(\/\/+|\/\*+|\*+\/?)/.test(t)) return t.replace(/^(\/\/+|\/\*+|\*+)\s?/, "").replace(/\*+\/$/, "").trim();
-  return null;
+function stripMarkers(t) {
+  return t.replace(/^(\/\/+|\/\*+|\*+)\s?/, "").replace(/\*+\/$/, "").trim();
+}
+
+const TRIPLE = ['"""', "'''"];
+
+/** For each line, the text of a whole-line comment, or null for code, strings and tool directives. */
+function lineComments(lines, style, e) {
+  const out = [];
+  let inBlock = false;
+  let inString = null;
+  for (const line of lines) {
+    const t = line.trim();
+    if (style === "hash") {
+      if (inString) {
+        if ((t.split(inString).length - 1) % 2 === 1) inString = null;
+        out.push(null);
+        continue;
+      }
+      const isComment = t.startsWith("#") && !DIRECTIVE.test(t);
+      out.push(isComment ? t.replace(/^#+\s?/, "") : null);
+      if (!isComment && (e === "py" || e === "pyi")) {
+        for (const q of TRIPLE) {
+          if ((t.split(q).length - 1) % 2 === 1) inString = q;
+        }
+      }
+      continue;
+    }
+    if (inBlock) {
+      if (t.includes("*/")) inBlock = false;
+      out.push(DIRECTIVE.test(t) ? null : stripMarkers(t));
+      continue;
+    }
+    if (t.startsWith("/*")) {
+      inBlock = !t.includes("*/", 2);
+      out.push(DIRECTIVE.test(t) ? null : stripMarkers(t));
+      continue;
+    }
+    if (t.startsWith("//") || /^\*(\s|\/|$)/.test(t)) {
+      out.push(DIRECTIVE.test(t) ? null : stripMarkers(t));
+      continue;
+    }
+    if (/\/\*(?!.*\*\/)/.test(t)) inBlock = true;
+    out.push(null);
+  }
+  return out;
 }
 
 function trailingComment(line, style) {
@@ -33,12 +72,13 @@ function trailingComment(line, style) {
   const m = re.exec(line);
   if (!m || DIRECTIVE.test(m[0].trim())) return null;
   const before = line.slice(0, m.index);
-  if (((before.match(/"/g) ?? []).length % 2) || ((before.match(/'/g) ?? []).length % 2)) return null;
+  if (((before.match(/"/g) ?? []).length % 2) || ((before.match(/'/g) ?? []).length % 2) || ((before.match(/`/g) ?? []).length % 2)) return null;
   return m[1].trim();
 }
 
-const HISTORY = /\b(previously|used to|no longer|was changed|changed (from|to)|now (uses?|we|it)|instead of the old|old (code|version|behaviou?r|implementation)|originally|before this change|we (tried|decided|switched)|fix(es|ed)? (for|the) (bug|issue)|workaround for (bug|issue)|bug ?#\d+|issue ?#\d+|as of v?\d|added (in|for) (v?\d|pr|the)|removed (in|because)|replaces? the (old|previous)|legacy)\b/i;
+const HISTORY = /\b(previously|(we|it|this|that|they) used to|used to be|was changed|changed from|now (uses?|we|it)|instead of the old|old (code|version|behaviou?r|implementation)|originally (was|were|used|written|implemented|added|returned|called)|before this change|we (tried|decided|switched)|switched (from|to)|(moved|copied|extracted|renamed|ported) (here )?from|(was|were) an? \w+( \w+)? before|no longer (used|needed|required|supported|called|works?)|fix(es|ed)? (for|the) (bug|issue)|workaround for (bug|issue)|bug ?#\d+|issue ?#\d+|as of v?\d|added (in|for) (v?\d|pr|the)|removed (in|because)|replaces? the (old|previous))\b/i;
 const BANNER = /^[\s\-=#*_~/]{4,}$|^[-=#*_~]{3,}.*[-=#*_~]{3,}$/;
+const LICENSE = /copyright|licen[cs]e|spdx/i;
 
 function lineCounts(text) {
   const counts = new Map();
@@ -62,17 +102,19 @@ export function commentViolations(path, before, after) {
     }
     return true;
   });
+  const comments = lineComments(lines, style, e);
   const problems = [];
   let run = [];
   const flush = () => {
-    if (run.length >= 2 && run.some((r) => r.added)) {
+    const fresh = run.filter((r) => r.added).length;
+    if (fresh >= 2 && fresh > run.length - fresh && !run.some((r) => LICENSE.test(r.text))) {
       problems.push(`a ${run.length}-line comment block (a necessary comment is one short line):\n${run.map((r) => `    ${r.line.trim()}`).join("\n")}`);
     }
     run = [];
   };
   lines.forEach((line, i) => {
-    const full = lineComment(line, style);
-    if (full !== null) run.push({ line, added: added[i] });
+    const full = comments[i];
+    if (full !== null) run.push({ line, text: full, added: added[i] });
     else flush();
     if (!added[i]) return;
     const text = full ?? trailingComment(line, style);

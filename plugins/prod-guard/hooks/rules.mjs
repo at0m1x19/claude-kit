@@ -33,126 +33,9 @@ export function normalizeConfig(raw) {
   return cfg;
 }
 
-// ---------------------------------------------------------------- parsing
+import { segments } from "./shell.mjs";
 
-/** Drops heredoc bodies, so text inside `cat <<EOF ... EOF` is not read as commands. */
-export function stripHeredocs(command) {
-  return command.replace(/<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, "<<heredoc");
-}
-
-/** Splits one shell segment into words, honouring quotes. */
-export function tokenize(text) {
-  const words = [];
-  let cur = null;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i];
-    if (/\s/.test(c)) {
-      if (cur !== null) words.push(cur);
-      cur = null;
-      continue;
-    }
-    cur ??= "";
-    if (c === "'") {
-      const end = text.indexOf("'", i + 1);
-      const stop = end === -1 ? text.length : end;
-      cur += text.slice(i + 1, stop);
-      i = stop;
-    } else if (c === '"') {
-      for (i += 1; i < text.length && text[i] !== '"'; i += 1) {
-        if (text[i] === "\\" && i + 1 < text.length) i += 1;
-        cur += text[i];
-      }
-    } else if (c === "\\" && i + 1 < text.length) {
-      i += 1;
-      cur += text[i];
-    } else {
-      cur += c;
-    }
-  }
-  if (cur !== null) words.push(cur);
-  return words;
-}
-
-/** Splits a command on && || ; | & and newlines that are outside quotes. */
-export function splitCommand(command) {
-  const parts = [];
-  let cur = "";
-  let quote = null;
-  for (let i = 0; i < command.length; i += 1) {
-    const c = command[i];
-    if (quote) {
-      cur += c;
-      if (c === "\\" && quote === '"' && i + 1 < command.length) {
-        i += 1;
-        cur += command[i];
-      } else if (c === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (c === "\\" && i + 1 < command.length) {
-      i += 1;
-      cur += c + command[i];
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      quote = c;
-      cur += c;
-      continue;
-    }
-    const two = command.slice(i, i + 2);
-    if (two === "&&" || two === "||") {
-      parts.push(cur);
-      cur = "";
-      i += 1;
-      continue;
-    }
-    if (c === ";" || c === "\n" || c === "|" || (c === "&" && !/[<>]$/.test(cur) && command[i + 1] !== ">")) {
-      parts.push(cur);
-      cur = "";
-      continue;
-    }
-    cur += c;
-  }
-  parts.push(cur);
-  return parts;
-}
-
-const PREFIXES = new Set(["sudo", "command", "exec", "env", "nohup", "time", "then", "do", "else", "!", "xargs"]);
-
-/** { cmd, args, env, text } for one segment, or null when it is empty. */
-export function parseSegment(segment) {
-  const text = segment.trim().replace(/^[({]+\s*/, "").replace(/\s*[)}]+$/, "");
-  const words = tokenize(text);
-  const env = {};
-  let changed = true;
-  while (changed && words.length > 0) {
-    changed = false;
-    const assign = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(words[0]);
-    if (assign) {
-      env[assign[1]] = assign[2];
-      words.shift();
-      changed = true;
-    } else if (PREFIXES.has(words[0])) {
-      words.shift();
-      while (words.length > 0 && /^-/.test(words[0]) && words[0] !== "--") {
-        words.shift(); // sudo -E, env -i, ...
-      }
-      changed = true;
-    }
-  }
-  if (words.length === 0) {
-    return Object.keys(env).length > 0 ? { cmd: "", args: [], env, text } : null;
-  }
-  const cmd = words[0].split("/").pop();
-  return { cmd, args: words.slice(1), env, text };
-}
-
-export function segments(command) {
-  return splitCommand(stripHeredocs(command).replace(/\\\n/g, " "))
-    .map(parseSegment)
-    .filter((s) => s !== null);
-}
+export { parseSegment, segments, splitCommand, stripHeredocs, tokenize } from "./shell.mjs";
 
 // ---------------------------------------------------------------- matchers
 
@@ -222,25 +105,35 @@ function gitRule(seg, ctx) {
   if (sub === "push") return pushRule(rest, shortFlags, ctx);
   if (sub === "branch" && (shortFlags.includes("D")
       || ((shortFlags.includes("d") || rest.includes("--delete")) && (shortFlags.includes("f") || rest.includes("--force"))))) {
-    return ask(`git branch ${rest.join(" ")}`, "deletes the branch along with unmerged commits");
+    return ask(`git branch ${rest.join(" ")}`, "deletes the branch, including commits not merged anywhere");
+  }
+  if (sub === "branch" && rest.some((a) => /^-[a-zA-Z]*[fMC]/.test(a) || a === "--force")) {
+    const moved = rest.filter((a) => !a.startsWith("-")).find((b) => isProtectedBranch(b, ctx.config));
+    if (moved) return ask(`git branch ${rest.join(" ")}`, `moves protected branch ${moved}; its commits may be lost`);
+  }
+  if (sub === "update-ref") {
+    return ask(`git update-ref ${rest.join(" ")}`, "rewrites where a branch points; commits can be lost");
   }
   if (sub === "stash" && (rest[0] === "drop" || rest[0] === "clear")) {
     return ask(`git stash ${rest[0]}`, "deletes the stashed changes");
   }
   if (sub === "reset" && rest.includes("--hard")) {
-    return ask("git reset --hard", "uncommitted changes will be lost for good");
+    return ask("git reset --hard", "throws away all uncommitted changes; there is no undo");
   }
   if (sub === "clean") {
     const forced = rest.some((a) => a === "--force" || (/^-[a-zA-Z]+$/.test(a) && a.includes("f")));
     const dry = rest.some((a) => a === "--dry-run" || (/^-[a-zA-Z]+$/.test(a) && a.includes("n")));
-    if (forced && !dry) return ask("git clean -f", "deletes untracked files for good");
+    if (forced && !dry) return ask("git clean -f", "deletes files git does not track; there is no undo");
   }
-  const discardReason = "discards uncommitted changes in the working tree";
+  const discardReason = "throws away uncommitted changes in these files; there is no undo";
   if (sub === "checkout") {
     const dd = rest.indexOf("--");
     if (rest.includes(".") || rest.includes("-f") || rest.includes("--force") || (dd !== -1 && dd < rest.length - 1)) {
       return ask(`git checkout ${rest.join(" ")}`, discardReason);
     }
+  }
+  if (sub === "switch" && rest.some((a) => a === "-f" || a === "--force" || a === "--discard-changes")) {
+    return ask(`git switch ${rest.join(" ")}`, discardReason);
   }
   if (sub === "restore") {
     const stagedOnly = (rest.includes("--staged") || rest.includes("-S")) && !rest.includes("--worktree") && !rest.includes("-W");
@@ -276,7 +169,7 @@ function pushRule(rest, shortFlags, ctx) {
   if (deleted.length > 0) {
     const protectedRef = deleted.find((b) => isProtectedBranch(b, ctx.config));
     if (protectedRef) return deny(`git push --delete → ${protectedRef}`, `deletes protected branch ${protectedRef} on the remote`);
-    return ask(`git push --delete → ${deleted.join(", ")}`, "deletes a branch on the remote");
+    return ask(`git push --delete → ${deleted.join(", ")}`, "deletes a branch on the server");
   }
   const force = shortFlags.includes("f") || refs.some((r) => r.startsWith("+"))
     || flags.some((a) => a === "--force" || a.startsWith("--force-with-lease") || a === "--force-if-includes");
@@ -291,7 +184,7 @@ function pushRule(rest, shortFlags, ctx) {
     return deny(`git push --force → ${protectedTarget}`, `force-push to protected branch ${protectedTarget}`);
   }
   const shown = targets.filter(Boolean).join(", ");
-  return ask(`git push --force${shown ? ` → ${shown}` : ""}`, "force-push rewrites history on the remote");
+  return ask(`git push --force${shown ? ` → ${shown}` : ""}`, "force-push replaces the branch history on the server; other people's commits there can be lost");
 }
 
 function rmRule(seg, ctx) {
@@ -302,7 +195,7 @@ function rmRule(seg, ctx) {
   const label = `rm ${flags.join(" ")} ${targets.join(" ")}`.trim();
   if (targets.some(isCatastrophicRmTarget)) return deny(label, "deletes the root or home directory");
   if (targets.length > 0 && targets.every((t) => isSafeRmTarget(t, ctx.config, ctx.cwd))) return allow;
-  return ask(label, "recursive delete");
+  return ask(label, "deletes a folder and everything in it; there is no undo");
 }
 
 const AWS_VALUE_OPTS = new Set([
@@ -328,10 +221,9 @@ function awsRule(seg, ctx) {
     if (a.startsWith("-")) continue;
     positional.push(a);
   }
-  const candidates = [profile, seg.env.AWS_PROFILE, seg.env.AWS_DEFAULT_PROFILE,
-    ctx.shellEnv?.AWS_PROFILE, ctx.shellEnv?.AWS_DEFAULT_PROFILE, ctx.envAwsProfile].filter(Boolean);
-  profile = candidates.find((p) => isProdProfile(p, ctx.config)) ?? null;
-  if (!profile) return allow;
+  profile = [profile, seg.env.AWS_PROFILE, seg.env.AWS_DEFAULT_PROFILE,
+    ctx.shellEnv?.AWS_PROFILE, ctx.shellEnv?.AWS_DEFAULT_PROFILE, ctx.envAwsProfile].find(Boolean) ?? null;
+  if (!isProdProfile(profile, ctx.config)) return allow;
 
   const [service = "", op = ""] = positional;
   const label = `aws ${service} ${op} (profile ${profile})`.replace(/\s+/g, " ");
@@ -344,7 +236,7 @@ function awsRule(seg, ctx) {
     return deny(label, `destructive operation in a prod AWS account (profile ${profile})`);
   }
   if (AWS_READ.test(op)) return allow;
-  return ask(label, `change in a prod AWS account (profile ${profile})`);
+  return ask(label, `changes something in a production AWS account (profile ${profile})`);
 }
 
 const HTTP_CLIENTS = new Set(["curl", "wget", "http", "https", "xh", "httpie"]);
@@ -362,6 +254,7 @@ function httpIsMutating(seg) {
 }
 
 const TERRAFORM_RISKY = new Set(["apply", "destroy", "import", "taint"]);
+const HELM_RISKY = new Set(["install", "upgrade", "uninstall", "delete", "rollback"]);
 const KUBECTL_RISKY = new Set(["delete", "apply", "replace", "patch", "scale", "drain", "cordon", "rollout", "edit", "set"]);
 
 // Commands whose text is not checked for prod markers: they read, edit local
@@ -374,7 +267,9 @@ const NO_MARKER_CHECK = new Set([
   "aws", "export", "source", ".", "set", "unset", "read", "tee", "xxd", "base64", "date",
 ]);
 
-const ENV_FLAG = /env|stage|profile|context|cluster|namespace|host|url|endpoint|server/i;
+const ENV_FLAG = /env|stage|profile|context|cluster|namespace|host|url|endpoint|server|settings|dbname|database|uri|dsn/i;
+const DB_CLIENTS = new Set(["psql", "pg_dump", "pg_restore", "pg_dumpall", "mysql", "mysqldump", "mariadb", "mongo", "mongosh",
+  "mongodump", "mongorestore", "redis-cli", "sqlcmd", "clickhouse-client", "cqlsh", "dropdb", "createdb"]);
 const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
 
 function markerHit(text, cfg) {
@@ -405,7 +300,7 @@ export function prodTargetHit(seg, cfg) {
         else if (args[i + 1] !== undefined) values.push(args[i + 1]);
       }
     } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(a)) {
-      values.push(a);
+      values.push(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(a)[1]);
     } else if (ASSIGNMENT.test(a)) {
       values.push(ASSIGNMENT.exec(a)[2]);
     } else if (!(args[i - 1] ?? "").startsWith("-")) {
@@ -428,30 +323,44 @@ function segmentRule(seg, ctx) {
   if (cmd === "aws") return awsRule(seg, ctx);
   if (cmd === "terraform") {
     const sub = args.find((a) => TERRAFORM_RISKY.has(a));
-    return sub ? ask(`terraform ${sub}`, "changes infrastructure") : allow;
+    return sub ? ask(`terraform ${sub}`, "changes real cloud infrastructure") : allow;
   }
-  if (cmd === "kubectl") {
-    const verb = args.find((a) => KUBECTL_RISKY.has(a));
-    const marker = verb ? prodMarkerHit(seg.text, ctx.config) : null;
-    return marker ? ask(`kubectl ${verb}`, `changes a cluster that looks like prod (${marker})`) : allow;
+  if (cmd === "kubectl" || cmd === "helm") {
+    const verb = args.find((a) => (cmd === "kubectl" ? KUBECTL_RISKY : HELM_RISKY).has(a));
+    if (!verb) return allow;
+    const explicit = args.some((a) => /^--(context|kube-context)(=|$)/.test(a));
+    const marker = prodMarkerHit(seg.text, ctx.config) ?? (explicit ? null : markerHit(ctx.kubeContext ?? "", ctx.config));
+    return marker ? ask(`${cmd} ${verb}`, `changes a Kubernetes cluster that looks like production (${marker})`) : allow;
+  }
+  if (cmd === "find") {
+    const firstExpr = args.findIndex((a) => a.startsWith("-") || a === "(" || a === "!");
+    const roots = firstExpr === -1 ? args : args.slice(0, firstExpr);
+    if (args.includes("-delete") && roots.some(isCatastrophicRmTarget)) return deny(`find ${roots.join(" ")} -delete`, "deletes from the root or home directory");
+    if (args.includes("-delete") && roots.some((r) => r === "/" || /^\/(Users|home|etc|usr|var|System|Library)\/?$/.test(r))) {
+      return ask(`find ${roots.join(" ")} -delete`, "deletes files across a system directory");
+    }
+  }
+  if (DB_CLIENTS.has(cmd)) {
+    const marker = prodMarkerHit(seg.text, ctx.config);
+    return marker ? ask(`${cmd} … ${marker}`, `runs against a database that looks like production (found "${marker}")`) : allow;
   }
   if (NO_MARKER_CHECK.has(cmd)) return allow;
   const marker = prodTargetHit(seg, ctx.config);
   if (!marker) return allow;
   if (HTTP_CLIENTS.has(cmd) && !httpIsMutating(seg)) return allow; // reading from prod is fine
-  return ask(`${cmd} … ${marker}`, `command seems to target a prod environment (found "${marker}")`);
+  return ask(`${cmd} … ${marker}`, `seems to target a production environment (found "${marker}")`);
 }
 
 const RANK = { allow: 0, ask: 1, deny: 2 };
 
 /**
  * Classifies a Bash command.
- * ctx: { config, envAwsProfile?: string|null, currentBranch?: string|null, cwd?: string|null }
+ * ctx: { config, envAwsProfile?, currentBranch?, cwd?, kubeContext? } (each a string or null)
  * Returns { action: "allow" } or { action: "ask" | "deny", label, reason }.
  */
 export function classify(command, ctx) {
   const shellEnv = {};
-  const full = { config: DEFAULT_CONFIG, envAwsProfile: null, currentBranch: null, cwd: null, ...ctx, shellEnv };
+  const full = { config: DEFAULT_CONFIG, envAwsProfile: null, currentBranch: null, cwd: null, kubeContext: null, ...ctx, shellEnv };
   let worst = allow;
   for (const seg of segments(String(command ?? ""))) {
     if (seg.cmd === "") Object.assign(shellEnv, seg.env);
@@ -466,6 +375,12 @@ export function classify(command, ctx) {
     if (worst.action === "deny") break;
   }
   return worst;
+}
+
+/** True when a kubectl/helm change has no explicit context, so the current kube context decides. */
+export function needsKubeContext(command) {
+  return segments(String(command ?? "")).some((s) => (s.cmd === "kubectl" && s.args.some((a) => KUBECTL_RISKY.has(a)))
+    || (s.cmd === "helm" && s.args.some((a) => HELM_RISKY.has(a))));
 }
 
 /** True when the command may force-push and so needs the current branch to judge. */

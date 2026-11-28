@@ -151,3 +151,24 @@ test("prod markers only where an environment is picked", async () => {
   expect(run("RAILS_ENV=production rails db:migrate")).toBe("ask");
   expect(run("pytest --env production")).toBe("ask");
 });
+
+test("wrappers, nested shells and substitutions are seen through", async () => {
+  for (const c of ["timeout 60 git push -f origin main", "nice git push --force origin main", "sudo -u deploy git push -f origin main",
+    "bash -c 'git push -f origin main'", "echo $(rm -rf ~)", "(cd x && git push -f origin main)"]) {
+    expect(`${c} → ${run(c)}`).toBe(`${c} → deny`);
+  }
+});
+
+test("an explicit AWS profile wins over the session one", async () => {
+  expect(run("aws s3 rm s3://b/k --profile staging", { envAwsProfile: "prod" })).toBe("allow");
+  expect(run("aws s3 rm s3://b/k", { envAwsProfile: "prod" })).toBe("deny");
+});
+
+test("ref rewrites, prod databases and the current kube context ask", async () => {
+  for (const [c, extra] of [["git branch -f main HEAD~3", {}], ["git update-ref -d refs/heads/main", {}], ["git switch -f main", {}],
+    ["psql -h prod-db.internal -c 'drop table x'", {}], ["kubectl delete pod x", { kubeContext: "eks-prod-eu" }]]) {
+    expect(`${c} → ${run(c, extra)}`).toBe(`${c} → ask`);
+  }
+  expect(run("kubectl delete pod x", { kubeContext: "dev" })).toBe("allow");
+  expect(run("pip install git+https://github.com/x/prod-tools")).toBe("allow");
+});

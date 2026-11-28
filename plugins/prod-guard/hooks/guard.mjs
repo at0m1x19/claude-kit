@@ -12,7 +12,7 @@
 // The host reads on(...) and $.noun.method(...) from source, so they are
 // spelled literally, and helpers that take $ are top-level functions here.
 
-import { classify, needsCurrentBranch, normalizeConfig } from "./rules.mjs";
+import { classify, needsCurrentBranch, needsKubeContext, normalizeConfig } from "./rules.mjs";
 
 const RUN = "Run";
 const CANCEL = "Cancel";
@@ -61,7 +61,15 @@ async function guardBash($, e, next) {
     currentBranch = git.exitCode === 0 ? git.stdout.trim() : null;
   }
 
-  const verdict = classify(command, { config, envAwsProfile, currentBranch, cwd });
+  let kubeContext = null;
+  if (needsKubeContext(command)) {
+    try {
+      const kube = await $.process.run(["kubectl", "config", "current-context"], { cwd, timeoutMs: 5000 });
+      kubeContext = kube.exitCode === 0 ? kube.stdout.trim() : null;
+    } catch {}
+  }
+
+  const verdict = classify(command, { config, envAwsProfile, currentBranch, cwd, kubeContext });
   if (verdict.action === "allow") {
     return next(e);
   }
@@ -78,12 +86,19 @@ async function guardBash($, e, next) {
   try {
     await $.ui.notify(`${who}: ${verdict.label}: ${verdict.reason}`, { title: "prod-guard needs your answer" });
   } catch {}
+  const question = [
+    `${who} wants to run a command that prod-guard holds: ${verdict.label}.`,
+    "",
+    "Command:",
+    `    ${(command.length > 600 ? `${command.slice(0, 600)}…` : command).replace(/\n/g, "\n    ")}`,
+    "",
+    `Why you are asked: it ${verdict.reason}.`,
+    "",
+    "Run: let it run this one time. Cancel: Claude is told no and carries on without it. Or type a question under Other and Claude answers it first.",
+  ].join("\n");
   let answer = CANCEL;
   try {
-    answer = await $.ui.ask(
-      `prod-guard: ${who} wants to run this. ${verdict.reason}.\n\n${command}\n\nRun this command?`,
-      { header: "prod-guard", options: [RUN, CANCEL] },
-    );
+    answer = await $.ui.ask(question, { header: "prod-guard", options: [RUN, CANCEL] });
   } catch {}
   if (answer === RUN) {
     remember("ran", verdict.label);

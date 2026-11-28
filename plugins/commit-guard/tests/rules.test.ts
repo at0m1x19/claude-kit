@@ -50,3 +50,28 @@ test("message files are read", async () => {
   expect(messageFiles("gh pr create --body-file body.md")).toEqual(["body.md"]);
   expect(messageFiles("git commit -F - <<EOF\nx\nEOF")).toEqual([]);
 });
+
+test("questions, mentions and refusals are not approval", async () => {
+  for (const [kind, text] of [["commit", "should we commit this?"], ["commit", "did you commit already?"], ["commit", "fix the pre-commit hook config"],
+    ["commit", "the commit message style is wrong"], ["push", "no need to push"], ["push", "don't commit or push anything"],
+    ["push", "add push notifications"], ["publish", "handle the POST request"], ["publish", "post-processing is slow"],
+    ["commit", "> Want me to commit and push?\nnot yet, first fix the flaky test"], ["commit", "ты закоммитил?"], ["push", "закоммить, но не пушь"]]) {
+    expect(`${kind}: ${text} → ${approves(kind, text)}`).toBe(`${kind}: ${text} → false`);
+  }
+});
+
+test("plain requests are approval", async () => {
+  for (const [kind, text] of [["commit", "Commit."], ["commit", "fix the test and commit"], ["push", "commit & push"], ["commit", "can you commit and push?"],
+    ["commit", "закоммить и запушь"], ["push", "закоммить и запушь"], ["commit", "можешь закоммитить?"], ["publish", "open a PR"], ["publish", "оставь ревью"]]) {
+    expect(`${kind}: ${text} → ${approves(kind, text)}`).toBe(`${kind}: ${text} → true`);
+  }
+});
+
+test("wrapped and nested commands still need approval", async () => {
+  expect(requiredApprovals("timeout 60 git push")).toEqual(["push"]);
+  expect(requiredApprovals("bash -c 'git commit -m x'")).toEqual(["commit"]);
+  expect(requiredApprovals("echo $(git push)")).toEqual(["push"]);
+  expect(requiredApprovals("gh repo delete o/r --yes")).toEqual(["publish"]);
+  expect(requiredApprovals("curl -X POST https://api.github.com/repos/o/r/issues -d '{}'")).toEqual(["publish"]);
+  expect(requiredApprovals("gh api graphql -f query='query { viewer { login } }'")).toEqual([]);
+});

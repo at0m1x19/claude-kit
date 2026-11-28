@@ -46,3 +46,12 @@ test("run commands", async () => {
   expect(runCommand(["e2e/login.spec.ts"], { devDependencies: { "@playwright/test": "1" } })).toBe("npx playwright test e2e/login.spec.ts");
   expect(runCommand(["src/a.test.ts"], { devDependencies: { vitest: "1" } })).toBe("npx vitest run src/a.test.ts");
 });
+
+test("more runners, and mentions of a runner are not runs", async () => {
+  for (const c of ["make test", "cargo test", "./gradlew test", "python -m unittest", "tox -e py312", "pnpm -r test", "uv run pytest -q", "timeout 600 pytest -x"]) {
+    expect(`${c} → ${isTestCommand(c)}`).toBe(`${c} → true`);
+  }
+  for (const c of ["grep -rn pytest .", "pip install pytest", "cat package.json | grep vitest", "echo pytest"]) {
+    expect(`${c} → ${isTestCommand(c)}`).toBe(`${c} → false`);
+  }
+});

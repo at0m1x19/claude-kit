@@ -57,3 +57,13 @@ test("the question names the subagent that asks", async ($, on) => {
   await $.tool.call({ tool: "Read", file_path: "/repo/.env", agentId: "a1" });
   expect(seen.asked[0]).toContain('Subagent "Review claude-kit repo" wants to read');
 });
+
+test("the question explains itself and never shows the whole key", async ($, on) => {
+  const seen = setup(on);
+  const key = "AKIA" + "Q3EGRT7PLMN2XZ4K";
+  await $.tool.call({ tool: "Bash", command: `node probe.mjs '${key}'` });
+  expect(seen.asked[0]).toContain("Why you are asked:");
+  expect(seen.asked[0]).toContain("AWS access key id (AKIA…XZ4K)");
+  expect(seen.asked[0]).toContain("node probe.mjs");
+  expect(seen.asked[0]).not.toContain(key);
+});

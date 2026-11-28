@@ -99,3 +99,14 @@ test("a broken guard fails closed", async ($, on) => {
   expect(out.deny).toContain("prod-guard failed");
   expect(seen.ran.length).toBe(0);
 });
+
+test("the question says who asks, why, and what the buttons do; a typed reply reaches Claude", async ($, on) => {
+  const seen = setup(on, { answer: "what will this delete?" });
+  on("agent.list", () => ({ value: [{ id: "a1", description: "Clean build dirs", subagentType: "general-purpose" }] }));
+  const out = await $.tool.call({ tool: "Bash", command: "rm -rf src/old", agentId: "a1" });
+  expect(seen.asked[0]).toContain('Subagent "Clean build dirs" wants to run');
+  expect(seen.asked[0]).toContain("Why you are asked: it deletes a folder and everything in it");
+  expect(seen.asked[0]).toContain("Cancel: Claude is told no");
+  expect(out.deny).toContain('They wrote instead: "what will this delete?"');
+  expect(seen.ran.length).toBe(0);
+});

@@ -35,3 +35,18 @@ test("historical, banner and long comments are refused", async () => {
   expect(commentViolations("a.ts", "", "// ---------- helpers ----------\nfn()")[0]).toContain("banner");
   expect(commentViolations("ci.yml", "", `# ${"why ".repeat(30)}\nrun: x`)[0]).toContain("longer than");
 });
+
+test("code that only looks like a comment is not flagged", async () => {
+  expect(commentViolations("a.css", "", "*,\n*::before,\n*::after {\n  box-sizing: border-box;\n}")).toEqual([]);
+  expect(commentViolations("a.py", "", 'TEMPLATE = """\n# Title\n## Section\n"""')).toEqual([]);
+  expect(commentViolations("a.py", "", "lock = Lock()  # used to serialize writes")).toEqual([]);
+  expect(commentViolations("a.ts", "", "// Token is no longer valid after 5 minutes, so refresh first\nrefresh()")).toEqual([]);
+  expect(commentViolations("a.py", "", "# Copyright 2025 Acme\n# Licensed under MIT\nimport os")).toEqual([]);
+});
+
+test("editing an existing doc block is fine, history phrased differently is not", async () => {
+  const doc = "/**\n * Loads the config.\n * @param path where it is\n * @returns the config\n */";
+  expect(commentViolations("a.ts", doc, doc.replace("where it is", "the file to read"))).toEqual([]);
+  expect(commentViolations("a.py", "", "# Was a list before, switched to a set for speed\ns = set()").length).toBe(1);
+  expect(commentViolations("a.ts", "", "// Moved here from utils.ts\nfoo()").length).toBe(1);
+});

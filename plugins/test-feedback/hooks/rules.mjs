@@ -2,10 +2,19 @@ export const LONG_OUTPUT_LINES = 150;
 const TAIL_LINES = 25;
 const MAX_KEPT = 120;
 
-const RUNNER = /(^|[\s;&|(])(pytest|py\.test|python3? -m pytest|playwright test|jest|vitest|go test|mvn( -\S+)* test|gradlew? test|(npm|yarn|pnpm|bun)( run)? test\S*)(\s|$)/;
+const LAUNCHER = /^((\S+=\S*|sudo|env|time|nice|command|exec|timeout\s+\S+|npx|bunx|pnpx|uvx|uv run|poetry run|pipenv run|pdm run|hatch run|rye run|pnpm exec|yarn exec|dotenv( -\S+)*( --)?)\s+)*/;
+const RUNNER = new RegExp("^(" + [
+  "(\\S*/)?(pytest|py\\.test)", "python[0-9.]* -m (pytest|unittest)", "tox", "nox", "playwright test", "jest", "vitest", "mocha", "ava",
+  "cypress run", "go test", "cargo (test|nextest)", "mvn( \\S+)* (test|verify)", "(\\./)?gradlew?( \\S+)* (test|check)\\b",
+  "make( \\S+)* (test|tests|check)\\S*", "(npm|yarn|pnpm|bun)( (-\\S+|--prefix \\S+|-C \\S+|-r|--filter \\S+|workspace \\S+))*( run)? test\\S*",
+  "bun test", "(pnpm|yarn|bun) (vitest|jest|mocha|playwright test|cypress run)", "rspec", "(\\./vendor/bin/)?phpunit", "dotnet test", "swift test", "mix test", "ctest", "deno test",
+].join("|") + ")(\\s|$)");
 
 export function isTestCommand(command) {
-  return RUNNER.test(String(command ?? ""));
+  return String(command ?? "")
+    .split(/&&|\|\||[;|&\n]/)
+    .map((part) => part.trim().replace(/^[({]\s*/, "").replace(LAUNCHER, ""))
+    .some((part) => RUNNER.test(part));
 }
 
 const KEEP = [
