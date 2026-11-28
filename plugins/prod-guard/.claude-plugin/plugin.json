@@ -1,0 +1,8 @@
+{
+  "name": "prod-guard",
+  "version": "0.1.0",
+  "description": "Holds risky Bash commands before they run: force-push, reset --hard, rm -rf, aws on prod profiles, test runs and writes against prod. Asks or blocks; config in ~/.claude/claude-kit.json.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "safety", "aws", "qa"]
+}

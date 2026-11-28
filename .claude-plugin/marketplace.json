@@ -1,0 +1,19 @@
+{
+  "name": "gr-kit",
+  "owner": {
+    "name": "Egor Rachkovskii"
+  },
+  "description": "Personal Claude Code kit: prod-guard and reply-quote mods (status line is installed by install.sh)",
+  "plugins": [
+    {
+      "name": "prod-guard",
+      "source": "./plugins/prod-guard",
+      "description": "Asks or blocks risky Bash commands (prod AWS profiles, force-push, rm -rf, runs against prod)"
+    },
+    {
+      "name": "reply-quote",
+      "source": "./plugins/reply-quote",
+      "description": "Paste part of Claude's answer into the prompt and it becomes a > quote for your inline reply"
+    }
+  ]
+}

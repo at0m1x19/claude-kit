@@ -1,0 +1,4 @@
+{
+  "description": "reply-quote: prompt.edit turns pastes from the transcript into quotes; prompt.submit tells Claude to answer each quote",
+  "modules": ["./quote.mjs"]
+}

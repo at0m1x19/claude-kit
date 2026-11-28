@@ -1,0 +1,12 @@
+{
+  "prodAwsProfiles": ["prod", "production", "prd"],
+  "prodMarkers": ["\\b(prod|production|prd)\\b"],
+  "prodHosts": [],
+  "protectedBranches": ["main", "master", "develop", "release/*"],
+  "safeRmPaths": [
+    "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
+    ".ruff_cache", ".tox", "dist", "build", "coverage", "htmlcov", ".coverage",
+    "allure-results", "allure-report", "test-results", "playwright-report",
+    "screenshots", "videos", "traces", "reports", ".claude/worktrees", "/tmp"
+  ]
+}

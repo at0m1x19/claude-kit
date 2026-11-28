@@ -1,0 +1,8 @@
+{
+  "name": "reply-quote",
+  "version": "0.1.0",
+  "description": "Paste part of Claude's answer into the prompt and it becomes a > quote with the cursor under it for your comment. Several quotes per prompt; Claude answers each.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "prompt", "quote", "reply"]
+}
