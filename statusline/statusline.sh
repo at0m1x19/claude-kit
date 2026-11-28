@@ -17,8 +17,11 @@ RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; BLU=$'\033[34m'; MAG=$'\033[3
 
 US=$'\x1f'
 IFS="$US" read -r MODEL EFFORT CWD PROJ REPO GITWT WTNAME WTBRANCH SNAME PRNUM PRSTATE \
-  CTX COST H5 H5RESET D7 SPCT SUSD SLIM SPER <<EOF
+  CTX COST H5 H5RESET D7 D7RESET SPCT SUSD SLIM SPER <<EOF
 $(printf '%s' "$input" | jq -r 'def f(x): (try x catch "") | if . == null then "" else tostring end;
+  def when(x): f(x | if type == "number" then floor
+    elif type != "string" or . == "" or test("^[0-9]+$") then .
+    else (sub("\\.[0-9]+"; "") | sub("(\\+00:?00)$"; "Z") | try fromdateiso8601 catch "") end);
   def pct(x): f(x | if type == "number" then floor elif type == "string" and test("^[0-9.]+$") then (tonumber | floor) else "" end);
   [
   f(.model | if type == "object" then (.display_name // .id // "?") elif type == "string" then . else "?" end),
@@ -35,10 +38,9 @@ $(printf '%s' "$input" | jq -r 'def f(x): (try x catch "") | if . == null then "
   (pct(.context_window.used_percentage) | if . == "" then "0" else . end),
   f(.cost.total_cost_usd // 0 | if type == "number" then . elif type == "string" and test("^[0-9.]+$") then tonumber else 0 end),
   pct(.rate_limits.five_hour.used_percentage),
-  f(.rate_limits.five_hour.resets_at // "" | if type == "number" then floor
-    elif type != "string" or . == "" or test("^[0-9]+$") then .
-    else (sub("\\.[0-9]+"; "") | sub("(\\+00:?00)$"; "Z") | try fromdateiso8601 catch "") end),
+  when(.rate_limits.five_hour.resets_at // ""),
   pct(.rate_limits.seven_day.used_percentage),
+  when(.rate_limits.seven_day.resets_at // ""),
   pct(.rate_limits.spend_limit.used_percentage),
   pct(.rate_limits.spend_limit.used_usd),
   pct(.rate_limits.spend_limit.limit_usd),
@@ -63,6 +65,36 @@ bar() { # 10-cell bar for a 0..100 percentage
     i=$((i + 1))
   done
   printf '%s' "$out"
+}
+
+mini_bar() { # 8-cell bar for a 0..100 percentage
+  local p=${1:-0} n i out=""
+  [ "$p" -gt 100 ] 2>/dev/null && p=100
+  n=$(( (p * 8 + 50) / 100 ))
+  [ "$p" -gt 0 ] && [ "$n" -eq 0 ] && n=1
+  i=0; while [ $i -lt 8 ]; do
+    if [ $i -lt $n ]; then out="${out}▰"; else out="${out}▱"; fi
+    i=$((i + 1))
+  done
+  printf '%s' "$out"
+}
+
+time_left() { # epoch seconds → 42m, 3h57, 4d 6h; nothing when past or unknown
+  local at=$1 left
+  case "$at" in ''|*[!0-9]*) return ;; esac
+  left=$(( (at - $(date +%s)) / 60 ))
+  [ "$left" -gt 0 ] 2>/dev/null || return
+  if [ "$left" -lt 60 ]; then printf '%dm' "$left"
+  elif [ "$left" -lt 1440 ]; then printf '%dh%02d' $((left / 60)) $((left % 60))
+  else printf '%dd %dh' $((left / 1440)) $((left % 1440 / 60)); fi
+}
+
+limit() { # " │ 5h ▰▰▱▱▱▱▱▱ 21% ↻ 3h57"
+  [ -n "$2" ] || return
+  local c left
+  c=$(pct_color "$2"); left=$(time_left "$3")
+  printf ' %s│%s %s %s%s %s%%%s' "$DIM" "$R" "$1" "$c" "$(mini_bar "$2")" "$2" "$R"
+  [ -n "$left" ] && printf ' %s↻ %s%s' "$DIM" "$left" "$R"
 }
 
 # ---------- line 1: where am I ----------
@@ -148,21 +180,7 @@ if [ -n "$SPCT" ]; then
   [ -n "$SPER" ] && L2="$L2 ${DIM}${SPER}${R}"
 elif [ -n "$H5" ] || [ -n "$D7" ]; then
   # claude.ai Pro/Max subscription
-  SEG=""
-  if [ -n "$H5" ]; then
-    SEG="$(pct_color "$H5")5h ${H5}%${R}"
-    if [ -n "$H5RESET" ] && [ -z "${H5RESET//[0-9]/}" ]; then
-      NOW=$(date +%s); LEFT=$(( (H5RESET - NOW) / 60 ))
-      if [ "$LEFT" -gt 0 ] 2>/dev/null; then
-        SEG="$SEG ${DIM}($((LEFT / 60))h$(printf '%02d' $((LEFT % 60))))${R}"
-      fi
-    fi
-  fi
-  if [ -n "$D7" ]; then
-    [ -n "$SEG" ] && SEG="$SEG ${DIM}·${R} "
-    SEG="$SEG$(pct_color "$D7")7d ${D7}%${R}"
-  fi
-  L2="$L2 ${DIM}│${R} $SEG"
+  L2="$L2$(limit 5h "$H5" "$H5RESET")$(limit 7d "$D7" "$D7RESET")"
 fi
 
 printf '%s\n%s\n' "$L1" "$L2"
