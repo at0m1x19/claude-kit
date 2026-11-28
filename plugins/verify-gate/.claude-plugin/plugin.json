@@ -1,0 +1,9 @@
+{
+  "name": "verify-gate",
+  "version": "0.1.0",
+  "description": "When Claude says it is done but code changed after the last passing test run (or that run failed), a row above the prompt offers to run the tests.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "testing", "qa"],
+  "types": "./types/index.d.ts"
+}

@@ -1,0 +1,4 @@
+{
+  "description": "quiet-diff: one-line edit rows, /branch-diff pane, /quiet-diff on|off",
+  "modules": ["./diff.tsx"]
+}

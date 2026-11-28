@@ -59,6 +59,26 @@
       "name": "ask-form",
       "source": "./plugins/ask-form",
       "description": "Claude asks its questions as an interactive form (pick an option or type your own) instead of a list at the end of the answer."
+    },
+    {
+      "name": "quiet-diff",
+      "source": "./plugins/quiet-diff",
+      "description": "Edits show as one line in the chat (file, +added −removed) instead of a full diff; /branch-diff shows the branch's whole diff in a side pane, outside Claude's context."
+    },
+    {
+      "name": "test-integrity",
+      "source": "./plugins/test-integrity",
+      "description": "Asks before Claude weakens a test to make it pass: skip/xfail/only/fixme, removed or commented-out assertions, deleted tests, raised timeouts or retries."
+    },
+    {
+      "name": "verify-gate",
+      "source": "./plugins/verify-gate",
+      "description": "When Claude says it is done but code changed after the last passing test run (or that run failed), a row above the prompt offers to run the tests."
+    },
+    {
+      "name": "loop-breaker",
+      "source": "./plugins/loop-breaker",
+      "description": "Notices when Claude re-runs the same failing command or undoes its own edits, tells it to stop and rethink, and notifies you."
     }
   ]
 }

@@ -1,0 +1,9 @@
+{
+  "name": "quiet-diff",
+  "version": "0.1.0",
+  "description": "Edits show as one line in the chat (file, +added −removed) instead of a full diff; /branch-diff shows the branch's whole diff in a side pane, outside Claude's context.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "diff", "transcript"],
+  "types": "./types/index.d.ts"
+}

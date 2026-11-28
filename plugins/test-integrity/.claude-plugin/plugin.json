@@ -1,0 +1,8 @@
+{
+  "name": "test-integrity",
+  "version": "0.1.0",
+  "description": "Asks before Claude weakens a test to make it pass: skip/xfail/only/fixme, removed or commented-out assertions, deleted tests, raised timeouts or retries.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "testing", "qa"]
+}

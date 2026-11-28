@@ -14,6 +14,10 @@ A personal kit for Claude Code:
 - **answer-mark**: the final answer of each turn is framed and titled, so it stands out from the narration between tool calls;
 - **agent-progress**: an animated row per running subagent above the prompt.
 - **ask-form**: Claude asks its questions as an interactive form instead of a list at the end of the answer.
+- **quiet-diff**: edits show as one line in the chat; `/branch-diff` shows the branch's diff in a side pane.
+- **test-integrity**: asks before Claude makes a test pass by weakening it.
+- **verify-gate**: a "Run the tests" button when Claude says it is done but nothing proves it.
+- **loop-breaker**: stops Claude when it re-runs the same failing command or undoes its own edits.
 
 Tested on Claude Code 2.1.332. The mods need version 2.1.287 or newer (`claude update`).
 
@@ -62,12 +66,12 @@ After editing the file in an open session, run `/guard reload`. The status line 
 | Decision | Examples |
 |---|---|
 | **Block** (the command does not run; Claude gets an explanation) | force-push to `main`/`master`/`release/*`; deleting a protected branch on the remote (`git push --delete origin main`, `git push origin :main`); `git push --mirror`; destructive `aws` calls on a prod profile (`delete-*`, `terminate-*`, `stop-*`, `s3 rm/mv/rb`, `s3 sync --delete`, etc.); `rm -rf ~` or `/` |
-| **Ask** (the session waits: in agent view it shows under *Needs input*, plus a system notification) | force-push to other branches; deleting other branches on the remote; `git branch -D`; `git reset --hard`; `git clean -f`; `git checkout -f`, `git checkout -- <files>`, `git restore <files>`; `git stash drop/clear`; `git branch -f <protected>`, `git update-ref`, `git switch -f`; `rm -r` outside safe paths; changing `aws` calls on a prod profile; `ENV=prod pytest`, `BASE_URL=https://<prod> npx playwright test`; `curl -X POST/PUT/DELETE` against prod; `terraform apply/destroy`; `kubectl`/`helm` changes on a prod context (from `--context` or your current kube context); `psql`/`mysql`/`redis-cli` and other database clients against a prod host |
+| **Ask** (the session waits: in agent view it shows under *Needs input*, plus a system notification) | force-push to other branches; deleting other branches on the remote; `git branch -D`; `git reset --hard`; `git clean -f`; `git checkout -f`, `git checkout -- <files>`, `git restore <files>`; `git stash drop/clear`; `git branch -f <protected>`, `git update-ref`, `git switch -f`; `rm -r` outside safe paths; changing `aws` calls on a prod profile; `ENV=prod pytest`, `BASE_URL=https://<prod> npx playwright test`; `curl -X POST/PUT/DELETE` against prod; `terraform apply/destroy`; `kubectl`/`helm` changes on a prod context (from `--context` or your current kube context); `psql`/`mysql`/`redis-cli` and other database clients against a prod host; `deploy:prod`, `make deploy-prod`, `vercel --prod`, `-e prod`, `export ENV=prod`; `pulumi`/`terragrunt`/`cdk` changes; `git checkout <file>` |
 | **Allow** | everything else, including reads from prod (`curl` GET, `aws ... describe/list/get`, `aws logs tail`) |
 
 The AWS profile is the first one found in `--profile`, `AWS_PROFILE`/`AWS_DEFAULT_PROFILE` before the command, an earlier `export AWS_PROFILE=...` in the same command, then the session environment. So `--profile staging` is not treated as prod even when the session profile is.
 
-The guards look through wrappers and nested commands: `timeout`, `nice`, `sudo -u`, `caffeinate`, `xargs`, `bash -c '...'`, `eval`, `$(...)`, `find -exec`.
+The guards look through wrappers and nested commands: `timeout`, `nice`, `sudo -u`, `caffeinate`, `xargs`, `script`, `op run --`, `bash -c '...'`, `eval`, `su -c`, `trap`, `$(...)`, `<(...)`, `find -exec`, `case`, heredocs and here-strings fed to a shell (`bash <<EOF`, `echo '...' | sh`), and heredocs piped into git (`cat <<EOF | git commit -F -`). A bare word like `prod` only counts for deploy-like commands, so `pip install prod` or `conda activate prod` pass; build tools (`eslint --env production`, `cargo build --profile production`) pass too.
 
 The question says in plain words who wants to run the command (Claude or which subagent), the command itself, why you are asked and what each button does. If you answer "Run", the command then goes through Claude Code's normal permission check, so you may be asked a second time. "Cancel" cancels it. If you type a question instead, the command is cancelled and Claude gets your text and answers it first; a subagent stops and returns the answer as its report. If the mod itself breaks, the command does not run (fail closed).
 
@@ -112,6 +116,9 @@ Before the call runs, a question (Allow / Deny) when Claude:
 - reads or edits `.env*` (not `.env.example`), `.envrc`, `*.pem`, `*.key`, `*.tfvars`, `secrets.yaml`, SSH private keys, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.config/gcloud/*.json`, `~/.docker/config.json`, `~/.kube/config`, `~/.npmrc`, `.netrc`, `service-account*.json` and the like;
 - runs a command that would print them (`cat .env`, `git add .env`, `git show HEAD:.env`, `python app.py < .env`, `curl -d @.env`), dumps the environment (`env`, `printenv`, `export`), echoes a variable named like a secret (`echo $GITHUB_TOKEN`) or prints a credential by design (`gh auth token`, `aws configure get aws_secret_access_key`, `kubectl get secret -o yaml`, `vault kv get`, `op read`, `sops -d`, keychain `security ... -w`);
 - puts a literal credential (GitHub, Anthropic, OpenAI, AWS, Slack, Google, GitLab, npm, Stripe keys, private key blocks) into a file or a command.
+- searches inside such a file with the Grep tool.
+
+Also covered: globs and brace lists (`cat .env*`, `cat {.env,.env.local}`), any letter case (`.ENV`), environment dumps however they are wrapped (`sudo env`, `env 2>&1`, `echo "$(env)"`), uploads (`curl -F f=@.env`, `wget --post-file`), scripts (`python -c "open('.env')"`, `node -p process.env.API_KEY`), cloud secret stores (`aws secretsmanager`, `aws ssm --with-decryption`, `gcloud secrets`, `az keyvault`), `terraform output -json`, `kubectl config view --raw`, `docker compose config`.
 
 Commands that use a secret without showing it go through: `ls`, `cp`, `rm`, `source .env`, `echo .env >> .gitignore`, `git rm --cached .env`, `ssh -i key`, `docker --env-file .env`, `curl --cacert`. The AWS documentation key `AKIA…EXAMPLE` is not treated as a credential.
 
@@ -180,6 +187,38 @@ When Claude needs you to choose or decide something, it asks in Claude Code's qu
 
 - Claude is told this in its system prompt (a few lines, cached with the rest of it).
 - If an answer still ends with questions written as text, a row appears above the prompt: `Claude asked 3 questions in text  [Answer in a form]`. The button (or `/ask`) has Claude ask them again as a form. The row goes away as soon as you type your own reply.
+## What quiet-diff does
+
+- Each edit in the chat is one dim line, `✎ edited src/app.py · +12 −3  (ctrl+o for the diff)`, instead of the full diff. `ctrl+o` (the full transcript) still shows every diff. `/quiet-diff off` brings the full diffs back.
+- `/branch-diff [base]` opens a side pane with everything not yet pushed: the commits, the per-file stats and the full diff against the upstream branch (or `origin/main`), uncommitted changes included. Page with the buttons; `⟳ reload` refreshes it. The pane is not sent to Claude, so it costs no tokens.
+- Claude Code's own `/diff` shows uncommitted changes and per-turn diffs; `/branch-diff` is for the whole branch before a push.
+
+## What test-integrity does
+
+When an Edit or Write to a test file (`test_*.py`, `*.spec.ts`, `tests/…`, `conftest.py`, `playwright.config.*`) would make tests weaker, you are asked first, in plain words:
+
+- `@pytest.mark.skip`/`xfail`, `pytest.skip()`, `test.skip`, `test.fixme`, `xit`, `test.fail`;
+- `.only` (the other tests silently stop running);
+- added retries or `@pytest.mark.flaky`, a raised timeout or `test.slow()`;
+- `assert True`, commented-out assertions, fewer assertions than before, deleted tests.
+
+On Deny, Claude is told to fix the code under test, or to explain why the test is wrong and ask you. Honest changes to tests (new tests, changed expected values) go through without a question.
+
+## What verify-gate does
+
+It notes every code file Claude (or a subagent) edits and every test run (`pytest`, `playwright test`, `npm test`, …) and whether it passed. When an answer says the work is done ("fixed", "passes", "готово", "работает") while code changed after the last passing run, or the last run failed, a row appears above the prompt:
+
+`Claude says it is done, but 2 files changed after the last passing test run  [Run the tests]`
+
+The button asks Claude to run the tests that cover those files and fix what fails. The row goes away when you type your own reply. Nothing is added to Claude's context unless you press it.
+
+## What loop-breaker does
+
+- When the same command fails a third time since your last message (`pytest -x`, `pytest -x 2>&1 | tail -20` count as the same), Claude is told to stop re-running it, write down the error and its hypotheses, and try something else or ask you. You get a system notification.
+- When an edit undoes an earlier edit of the same file, Claude is told it is going back and forth; on the second time you get a notification.
+
+Both reset when you send a message.
+
 ## Status line
 
 ```
@@ -203,7 +242,7 @@ echo '{}' | ./statusline/statusline.sh          # status line on empty input
 ## Uninstall
 
 ```bash
-for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form; do
+for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form quiet-diff test-integrity verify-gate loop-breaker; do
   claude plugin uninstall "$p@gr-kit"
 done
 claude plugin marketplace remove gr-kit
