@@ -83,11 +83,11 @@ export const register: Register = (on) => {
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     if (!(await read($, mine)) || !USER_ORIGINS.has(e.props.origin.kind)) return next(e)
-    const drawn = await next(e)
-    const { Box } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
     return (
-      <Box flexDirection="column" borderStyle="round" borderColor="success" paddingX={1}>
-        {drawn}
+      <Box marginTop={1} borderStyle="round" borderColor="success" paddingX={1}>
+        <Text dimColor>{'❯ '}</Text>
+        <Text>{e.props.text}</Text>
       </Box>
     )
   })
