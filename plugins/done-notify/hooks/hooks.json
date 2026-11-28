@@ -1,0 +1,4 @@
+{
+  "description": "done-notify: notifies when a long turn ends or Claude asks a question",
+  "modules": ["./notify.mjs"]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "ticket-context",
+  "version": "0.1.0",
+  "description": "Reads the ticket key from the branch name (QA-123, #123) and gives Claude the ticket's title, status and description from Jira, Linear or GitHub Issues.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "jira", "linear", "github", "context"]
+}

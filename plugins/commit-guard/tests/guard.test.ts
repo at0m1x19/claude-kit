@@ -1,0 +1,80 @@
+import { expect, test } from "claude-code/testing";
+
+function setup(on, opts: { transcript?: string; file?: string } = {}) {
+  const ran: string[] = [];
+  on("ui.toast", () => ({ value: undefined }));
+  on("fs.read", () => ({ value: opts.file ?? "" }));
+  on("session.messages", () => ({
+    value: opts.transcript === undefined ? [] : [{ role: "user", text: opts.transcript, toolUses: [] }],
+  }));
+  on("prompt.submit", ($, e) => ({ text: e.text, context: e.context }));
+  on("tool.call", ($, e) => {
+    ran.push(e.command);
+    return { result: "ran" };
+  });
+  return ran;
+}
+
+const say = ($, text: string) => $.prompt.submit({ text, origin: { kind: "composer" } });
+
+test("a commit without approval is refused", async ($, on) => {
+  const ran = setup(on);
+  await say($, "fix the login test");
+  const out = await $.tool.call({ tool: "Bash", command: "git commit -m 'Fix login test'" });
+  expect(out.deny).toContain("commit approval");
+  expect(ran.length).toBe(0);
+});
+
+test("a commit the user asked for runs", async ($, on) => {
+  const ran = setup(on);
+  await say($, "закоммить");
+  const out = await $.tool.call({ tool: "Bash", command: "git add -A && git commit -m 'Fix login test'" });
+  expect(out).toEqual({ result: "ran" });
+  expect(ran.length).toBe(1);
+});
+
+test("commit approval does not cover push", async ($, on) => {
+  const ran = setup(on);
+  await say($, "закоммить");
+  const out = await $.tool.call({ tool: "Bash", command: "git commit -m x && git push" });
+  expect(out.deny).toContain("push approval");
+  expect(ran.length).toBe(0);
+});
+
+test("a notification turn clears the approval", async ($, on) => {
+  const ran = setup(on);
+  await say($, "commit");
+  await $.prompt.submit({ text: "<task-notification>done</task-notification>", origin: { kind: "task-notification" } });
+  const out = await $.tool.call({ tool: "Bash", command: "git commit -m x" });
+  expect(out.deny).toBeDefined();
+  expect(ran.length).toBe(0);
+});
+
+test("after a reload the transcript is read", async ($, on) => {
+  const ran = setup(on, { transcript: "commit & push" });
+  const out = await $.tool.call({ tool: "Bash", command: "git commit -m x && git push" });
+  expect(out).toEqual({ result: "ran" });
+  expect(ran.length).toBe(1);
+});
+
+test("attribution and Russian text are refused even when approved", async ($, on) => {
+  const ran = setup(on, { file: "Fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n" });
+  await say($, "закоммить");
+  expect((await $.tool.call({ tool: "Bash", command: "git commit -m 'Починил тест'" })).deny).toContain("English");
+  expect((await $.tool.call({ tool: "Bash", command: "git commit -F msg.txt" })).deny).toContain("attribution");
+  expect(ran.length).toBe(0);
+});
+
+test("the engine's attribution text is emptied", async ($, on) => {
+  setup(on);
+  on("attribution.text", ($, e) => ({ text: e.text }));
+  const out = await $.attribution.text({ kind: "commit", text: "Co-Authored-By: Claude <noreply@anthropic.com>" });
+  expect(out.text).toBe("");
+});
+
+test("ordinary commands pass", async ($, on) => {
+  const ran = setup(on);
+  await say($, "run the tests");
+  expect(await $.tool.call({ tool: "Bash", command: "git status && pytest -x" })).toEqual({ result: "ran" });
+  expect(ran.length).toBe(1);
+});

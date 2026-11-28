@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-kit installer: status line + mods (prod-guard, reply-quote) for Claude Code.
+# claude-kit installer: status line + mods for Claude Code.
 # Safe to run again: it updates what is already installed.
 #
 #   ./install.sh               install or update everything
@@ -12,7 +12,7 @@ CLAUDE_DIR="$HOME/.claude"
 SETTINGS="$CLAUDE_DIR/settings.json"
 CONFIG="$CLAUDE_DIR/claude-kit.json"
 MARKETPLACE="gr-kit"
-PLUGINS="prod-guard reply-quote"
+PLUGINS="prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format"
 MIN_VERSION="2.1.287"
 
 DO_STATUS=1; DO_GUARD=1

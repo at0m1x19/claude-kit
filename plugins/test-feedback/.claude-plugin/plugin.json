@@ -1,0 +1,8 @@
+{
+  "name": "test-feedback",
+  "version": "0.1.0",
+  "description": "Cuts long test runs down to failures and the summary (full log kept on disk), and after an edit tells Claude which tests cover the file and how to run them.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "tests", "pytest", "playwright"]
+}

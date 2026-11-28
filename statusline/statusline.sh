@@ -89,8 +89,8 @@ elif [ -n "$GITWT" ]; then
   L1="$L1 ${DIM}·${R} ${MAG}wt:${GITWT}${R}"
 fi
 if [ -n "$BRANCH" ]; then
-  L1="$L1 ${DIM}·${R} ${BLU}${BRANCH}${R}"
-  [ "${DIRTY:-0}" -gt 0 ] 2>/dev/null && L1="$L1${YEL}*${DIRTY}${R}"
+  L1="$L1 ${DIM}·${R} ${DIM}Branch:${R} ${BLU}${BRANCH}${R}"
+  [ "${DIRTY:-0}" -gt 0 ] 2>/dev/null && L1="$L1 ${DIM}·${R} ${DIM}Uncommitted changes:${R} ${YEL}${DIRTY}${R}"
 fi
 [ -n "$SNAME" ] && L1="$L1 ${DIM}·${R} ${SNAME}"
 if [ -n "$PRNUM" ]; then

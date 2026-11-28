@@ -1,0 +1,8 @@
+{
+  "name": "auto-format",
+  "version": "0.1.0",
+  "description": "Runs ruff or prettier on a file after Claude edits it (only where the project configures them), and refuses edits that add multi-line, historical, decorative or overlong comments.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "format", "ruff", "prettier", "comments"]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "test-feedback: condenses long test output and points Claude at the tests of an edited file",
+  "modules": ["./feedback.mjs"]
+}

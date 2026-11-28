@@ -1,0 +1,4 @@
+{
+  "description": "auto-format: formats edited files and enforces the comment rules",
+  "modules": ["./format.mjs"]
+}

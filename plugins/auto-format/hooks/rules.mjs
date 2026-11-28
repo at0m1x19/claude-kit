@@ -1,0 +1,94 @@
+const HASH = new Set(["py", "sh", "bash", "zsh", "rb", "yaml", "yml", "toml", "r", "pl", "tf", "conf", "cfg", "ini", "dockerfile", "makefile", "mk"]);
+const SLASH = new Set(["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "java", "kt", "kts", "swift", "go", "rs", "c", "h", "cc", "cpp", "hpp", "cs", "scala", "php", "dart", "groovy", "gradle", "css", "scss", "less", "vue", "svelte"]);
+const PRETTIER = new Set(["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "json", "css", "scss", "less", "html", "md", "yaml", "yml", "vue", "svelte", "graphql"]);
+
+export const MAX_COMMENT = 100;
+
+function ext(path) {
+  const base = String(path).split("/").pop().toLowerCase();
+  if (base === "dockerfile" || base === "makefile") return base;
+  return base.includes(".") ? base.split(".").pop() : "";
+}
+
+export function formatterFor(path) {
+  const e = ext(path);
+  if (e === "py" || e === "pyi") return "ruff";
+  if (PRETTIER.has(e)) return "prettier";
+  return null;
+}
+
+const DIRECTIVE = /^(#!|#\s*-\*-|#\s*(noqa|type:|pragma|fmt:|pylint:|mypy:|ruff:|isort:|shellcheck|nosec)|\/\/\s*(@ts-|eslint|prettier-ignore|biome-ignore|go:|nolint|#region|#endregion|swiftlint|\/\s*<reference)|\/\*\s*(eslint|global|istanbul|webpack|@vite|prettier-ignore))/i;
+
+/** The comment text of a whole-line comment, or null when the line is code or a tool directive. */
+function lineComment(line, style) {
+  const t = line.trim();
+  if (DIRECTIVE.test(t)) return null;
+  if (style === "hash") return t.startsWith("#") ? t.replace(/^#+\s?/, "") : null;
+  if (/^(\/\/+|\/\*+|\*+\/?)/.test(t)) return t.replace(/^(\/\/+|\/\*+|\*+)\s?/, "").replace(/\*+\/$/, "").trim();
+  return null;
+}
+
+function trailingComment(line, style) {
+  const re = style === "hash" ? /\s#\s+(.+)$/ : /\s\/\/\s+(.+)$/;
+  const m = re.exec(line);
+  if (!m || DIRECTIVE.test(m[0].trim())) return null;
+  const before = line.slice(0, m.index);
+  if (((before.match(/"/g) ?? []).length % 2) || ((before.match(/'/g) ?? []).length % 2)) return null;
+  return m[1].trim();
+}
+
+const HISTORY = /\b(previously|used to|no longer|was changed|changed (from|to)|now (uses?|we|it)|instead of the old|old (code|version|behaviou?r|implementation)|originally|before this change|we (tried|decided|switched)|fix(es|ed)? (for|the) (bug|issue)|workaround for (bug|issue)|bug ?#\d+|issue ?#\d+|as of v?\d|added (in|for) (v?\d|pr|the)|removed (in|because)|replaces? the (old|previous)|legacy)\b/i;
+const BANNER = /^[\s\-=#*_~/]{4,}$|^[-=#*_~]{3,}.*[-=#*_~]{3,}$/;
+
+function lineCounts(text) {
+  const counts = new Map();
+  for (const l of String(text ?? "").split("\n")) counts.set(l.trim(), (counts.get(l.trim()) ?? 0) + 1);
+  return counts;
+}
+
+/** Comment-rule violations in what an edit adds; [] when the file type has no comments or all is fine. */
+export function commentViolations(path, before, after) {
+  const e = ext(path);
+  const style = HASH.has(e) ? "hash" : SLASH.has(e) ? "slash" : null;
+  if (!style) return [];
+  const old = lineCounts(before);
+  const lines = String(after ?? "").split("\n");
+  const added = lines.map((l) => {
+    const k = l.trim();
+    const n = old.get(k) ?? 0;
+    if (n > 0) {
+      old.set(k, n - 1);
+      return false;
+    }
+    return true;
+  });
+  const problems = [];
+  let run = [];
+  const flush = () => {
+    if (run.length >= 2 && run.some((r) => r.added)) {
+      problems.push(`a ${run.length}-line comment block (a necessary comment is one short line):\n${run.map((r) => `    ${r.line.trim()}`).join("\n")}`);
+    }
+    run = [];
+  };
+  lines.forEach((line, i) => {
+    const full = lineComment(line, style);
+    if (full !== null) run.push({ line, added: added[i] });
+    else flush();
+    if (!added[i]) return;
+    const text = full ?? trailingComment(line, style);
+    if (text === null || text === "") return;
+    if (HISTORY.test(text)) problems.push(`a historical/narrative comment (history belongs in the commit message): ${line.trim()}`);
+    else if (BANNER.test(text) || BANNER.test(line.trim())) problems.push(`a section banner / decorative comment: ${line.trim()}`);
+    else if (text.length > MAX_COMMENT) problems.push(`a comment longer than ${MAX_COMMENT} characters: ${line.trim()}`);
+  });
+  flush();
+  return problems;
+}
+
+export const COMMENT_RULE = [
+  "Comment discipline (from the user's auto-format mod, enforced on every Edit and Write):",
+  "- Comments are the exception. Add one only when the code cannot be made clear on its own and a reader would otherwise be misled or stuck, typically to say why, never what.",
+  "- A necessary comment is one short line. No multi-line comment blocks or walls of explanation.",
+  "- No historical or narrative comments: not what the code used to do, why it changed, which bug it fixes, what was tried or rejected. That goes in the commit message or PR.",
+  "- No comments that restate the code, no section banners or decorative comments. This applies to config files, test fixtures, CI yaml and build scripts too.",
+].join("\n");

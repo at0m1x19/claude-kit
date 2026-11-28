@@ -3,7 +3,7 @@
   "owner": {
     "name": "Egor Rachkovskii"
   },
-  "description": "Personal Claude Code kit: prod-guard and reply-quote mods (status line is installed by install.sh)",
+  "description": "Personal Claude Code kit: guards, feedback and context mods (status line is installed by install.sh)",
   "plugins": [
     {
       "name": "prod-guard",
@@ -14,6 +14,36 @@
       "name": "reply-quote",
       "source": "./plugins/reply-quote",
       "description": "Paste part of Claude's answer into the prompt and it becomes a > quote for your inline reply"
+    },
+    {
+      "name": "commit-guard",
+      "source": "./plugins/commit-guard",
+      "description": "Git commits, pushes and GitHub posts run only when your latest message asks for that action; strips AI attribution and blocks non-English text in anything that leaves the machine."
+    },
+    {
+      "name": "secrets-guard",
+      "source": "./plugins/secrets-guard",
+      "description": "Asks before Claude reads or prints credentials (.env, keys, ~/.aws/credentials, env dumps) or writes a literal token into a file or command."
+    },
+    {
+      "name": "test-feedback",
+      "source": "./plugins/test-feedback",
+      "description": "Cuts long test runs down to failures and the summary (full log kept on disk), and after an edit tells Claude which tests cover the file and how to run them."
+    },
+    {
+      "name": "done-notify",
+      "source": "./plugins/done-notify",
+      "description": "A system notification with the repo, branch and first line of the answer when a long turn finishes, and when Claude asks you a question."
+    },
+    {
+      "name": "ticket-context",
+      "source": "./plugins/ticket-context",
+      "description": "Reads the ticket key from the branch name (QA-123, #123) and gives Claude the ticket's title, status and description from Jira, Linear or GitHub Issues."
+    },
+    {
+      "name": "auto-format",
+      "source": "./plugins/auto-format",
+      "description": "Runs ruff or prettier on a file after Claude edits it (only where the project configures them), and refuses edits that add multi-line, historical, decorative or overlong comments."
     }
   ]
 }

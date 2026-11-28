@@ -1,0 +1,8 @@
+{
+  "name": "done-notify",
+  "version": "0.1.0",
+  "description": "A system notification with the repo, branch and first line of the answer when a long turn finishes, and when Claude asks you a question.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "notifications"]
+}

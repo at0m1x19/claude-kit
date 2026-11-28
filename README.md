@@ -4,7 +4,13 @@ A personal kit for Claude Code:
 
 - **status line**: two lines at the bottom of every session (repo, branch or worktree, PR, AWS profile; model, context, cost, subscription limits or gateway spend);
 - **prod-guard**: a mod that holds risky Bash commands before they run;
-- **reply-quote**: a mod for replying to parts of Claude's answer: paste a piece into the prompt, get a quote, and write your comment under it.
+- **reply-quote**: a mod for replying to parts of Claude's answer: paste a piece into the prompt, get a quote, and write your comment under it;
+- **commit-guard**: git commits, pushes and GitHub posts run only when your latest message asks for them; no AI attribution, English only;
+- **secrets-guard**: asks before Claude reads or prints credentials, or writes a literal token somewhere;
+- **test-feedback**: long test runs are cut to the failures and the summary; after an edit Claude is told which tests cover the file;
+- **done-notify**: a notification when a long turn finishes or Claude asks you something;
+- **ticket-context**: the ticket named in the branch (`QA-123`, `#123`) is handed to Claude from Jira, Linear or GitHub;
+- **auto-format**: ruff or prettier after each edit, and the comment rules: no comment blocks, history or banners.
 
 Tested on Claude Code 2.1.332. The mods need version 2.1.287 or newer (`claude update`).
 
@@ -20,7 +26,7 @@ What `install.sh` does (safe to run again; it updates what is already installed)
 
 1. Creates `~/.claude/claude-kit.json` from `config.example.json` if the file does not exist yet. These are per-machine settings and are not tracked in git.
 2. Symlinks `~/.claude/statusline.sh` to the script in the repo and sets `statusLine` in `~/.claude/settings.json`. The old settings file is saved as `settings.json.bak.*`, and an existing `statusline.sh` of your own is moved to `statusline.sh.bak.*`.
-3. Adds the repo folder as the `gr-kit` marketplace and installs `prod-guard@gr-kit` and `reply-quote@gr-kit` from it.
+3. Adds the repo folder as the `gr-kit` marketplace and installs every mod from it (`prod-guard@gr-kit`, `reply-quote@gr-kit`, ...). To skip one, uninstall it afterwards: `claude plugin uninstall <mod>@gr-kit`.
 
 Flags: `--no-statusline` (mods only), `--no-mods` (status line only).
 
@@ -42,6 +48,8 @@ The marketplace points at a local folder, so the mods are read straight from the
 | `prodMarkers` | Regexes (case-insensitive). They are matched where an environment is picked: env variable values (`ENV=prod`, except `NODE_ENV`), URLs, flags such as `--env`/`--profile`/`--context`/`--host`, and a standalone argument (`./deploy.sh prod`). File names like `Dockerfile.prod` or `build:prod` do not count. |
 | `prodHosts` | Substrings of prod hosts, e.g. `app.example.com`. |
 | `protectedBranches` | Force-pushes here are blocked. `*` is supported. |
+| `doneNotify.afterSeconds` | done-notify only notifies about turns at least this long (default 30). |
+| `autoFormat.format` / `autoFormat.commentRules` | Turn auto-format's formatting or its comment rules off (both default to `true`). |
 | `safeRmPaths` | `rm -rf` on these paths goes through without a question (test artifacts, caches). Names without a leading `/` only apply inside the session folder, so `rm -rf ~/Documents/reports` still asks. |
 
 After editing the file in an open session, run `/guard reload`. The status line picks it up on its own.
@@ -78,32 +86,92 @@ The mod only touches pastes found in the last 40 messages of the session (Claude
 
 Limitation: Claude Code may collapse a very long paste into `[Pasted text #1]`, and then it will most likely be pasted as usual, without a quote.
 
+## What commit-guard does
+
+These commands are refused unless your **latest message** asks for that action:
+
+| Action | Commands | Words that approve it |
+|---|---|---|
+| commit | `git commit`, `merge`, `rebase`, `reset` that moves HEAD, `cherry-pick`, `revert`, `am`, `tag` | "commit", "закоммить", "коммить", "зафиксируй" |
+| push | `git push`, `gh pr merge`, `gh release create` | "push", "запушь" |
+| publish | `gh pr create/comment/review/edit`, `gh issue create/comment`, `gh api` with POST/PATCH/PUT/DELETE | "post", "publish", "запости", "опубликуй", "оставь ревью", "create a PR", "создай PR" |
+
+Approval is per action: "commit" does not allow a push, and "push" does not allow committing. A negation is not approval ("не коммить", "don't commit"). A turn started by a notification rather than by you clears it.
+
+Even when approved, a command is refused if its message (including a `-F` / `--body-file` file) has a `Co-Authored-By` / "Generated with Claude Code" line or Cyrillic text. Claude Code is also told not to add attribution in the first place.
+
+## What secrets-guard does
+
+Before the call runs, a question (Allow / Deny) when Claude:
+
+- reads or edits `.env*` (not `.env.example`), `*.pem`, `*.key`, SSH private keys, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.docker/config.json`, `~/.kube/config`, `~/.npmrc`, `.netrc`, `service-account*.json` and the like;
+- runs a command that would print them (`cat .env`, `git add .env`, `python app.py < .env`), dumps the environment (`env`, `printenv`) or echoes a variable named like a secret (`echo $GITHUB_TOKEN`);
+- puts a literal credential (GitHub, Anthropic, OpenAI, AWS, Slack, Google, GitLab, npm, Stripe keys, private key blocks) into a file or a command.
+
+`ls`, `cp`, `rm`, `source .env` and the like go through: they do not show the contents.
+
+## What test-feedback does
+
+- A test run (`pytest`, `playwright test`, `jest`, `vitest`, `go test`, `npm test`, ...) longer than 150 lines reaches Claude as the failures, errors and summary only. The full output is saved under `$TMPDIR/claude-kit/` and the path is in the first line.
+- After Claude edits a file, it is told which tests cover it (found with `git ls-files`: `test_<name>.py`, `<name>.test.ts`, `<name>.spec.ts`, ...) and the command to run them. Once per file per prompt.
+
+## What done-notify does
+
+- When a turn of at least 30 seconds ends (`doneNotify.afterSeconds`), a system notification titled `repo · branch` with the first line of the answer and how long it took.
+- When Claude asks you a question, a notification with the question.
+
+It uses your usual notification channel (`preferredNotifChannel`). Interrupted turns and subagents stay quiet.
+
+## What ticket-context does
+
+On the first prompt of a session (and again after the branch changes), the ticket the branch names is added to what Claude reads: title, status, type, link and description (cut to 3,000 characters), marked as data rather than instructions.
+
+| Branch | Looked up in | Needs |
+|---|---|---|
+| `QA-123-fix-login`, `feature/WEB-42_checkout` | Jira, else Linear | `JIRA_BASE_URL` + `JIRA_EMAIL` + `JIRA_API_TOKEN` (Jira Cloud) or `JIRA_PAT` (Data Center); or `LINEAR_API_KEY` |
+| `123-flaky-login`, `fix/issue-77` | GitHub Issues of the repo | `gh` logged in |
+
+Set the variables in your shell profile or in the `env` block of `~/.claude/settings.json`. Lower-case keys (`qa-123-...`) count only for the projects listed in `TICKET_PROJECTS` (e.g. `QA,WEB`).
+
+`/ticket` shows the ticket, `/ticket QA-123` or `/ticket #123` pins another one for the session, `/ticket off` stops it.
+
+## What auto-format does
+
+- After an Edit or Write, the file goes through **ruff format** (`.py`) or **prettier** (JS/TS, JSON, CSS, HTML, Markdown, YAML), only when the project configures that tool (`ruff.toml`, `[tool.ruff]` in `pyproject.toml`, `.prettierrc*`, `prettier` in `package.json`). It uses `.venv/bin/ruff` or `ruff` on the PATH, and `node_modules/.bin/prettier`. Claude is told when a file was reformatted.
+- **Comment rules.** The rules are part of Claude's system prompt, and an Edit or Write that adds any of these is refused with the reason, so Claude rewrites it:
+  - a comment block of two or more lines;
+  - a historical or narrative comment ("previously…", "used to…", "fixed the bug…", "as of v2…");
+  - a section banner or decorative comment;
+  - a comment longer than 100 characters.
+
+  Tool directives (`# noqa`, `// eslint-disable`, `#!`, `@ts-expect-error`, ...) and existing comments you did not touch are left alone. Applies to code and config files (Python, shell, YAML, TOML, JS/TS, Go, Java, CSS, ...), not to Markdown. `/comments off` turns the rules off for the session when you really want a comment.
+
 ## Status line
 
 ```
-my-service · wt:flaky-login · fix/flaky-login*3 · api-endpoints · PR#42 · aws:acme-prod-admin
+my-service · wt:flaky-login · Branch: fix/flaky-login · Uncommitted changes: 3 · api-endpoints · PR#42 · aws:acme-prod-admin
 Opus high │ ▓▓▓▓▓▓░░░░ 63% │ $1.23 │ 5h 23% (1h30) · 7d 41%
 ```
 
 - A prod AWS profile is red, others are grey.
 - On a personal subscription it shows the 5h and 7d limits (and the time until the 5h reset). Behind a company gateway with a spend limit: `spend $314/$1000 (31%) monthly`.
 - Context and limits: green below 50%, yellow below 80%, red above.
-- The count of changed files (`*3`) is cached for 15 seconds.
+- The count of uncommitted changes is cached for 15 seconds and hidden when there are none.
 
 ## Checks
 
 ```bash
 claude plugin validate .                        # marketplace and mods
-(cd plugins/prod-guard && claude plugin test)   # 21 tests
-(cd plugins/reply-quote && claude plugin test)  # 14 tests
+for p in plugins/*; do (cd "$p" && claude plugin test); done
 echo '{}' | ./statusline/statusline.sh          # status line on empty input
 ```
 
 ## Uninstall
 
 ```bash
-claude plugin uninstall prod-guard@gr-kit
-claude plugin uninstall reply-quote@gr-kit
+for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format; do
+  claude plugin uninstall "$p@gr-kit"
+done
 claude plugin marketplace remove gr-kit
 jq 'del(.statusLine)' ~/.claude/settings.json > /tmp/s && mv /tmp/s ~/.claude/settings.json
 rm ~/.claude/statusline.sh

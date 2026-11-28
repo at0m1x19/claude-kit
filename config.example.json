@@ -8,5 +8,7 @@
     ".ruff_cache", ".tox", "dist", "build", "coverage", "htmlcov", ".coverage",
     "allure-results", "allure-report", "test-results", "playwright-report",
     "screenshots", "videos", "traces", "reports", ".claude/worktrees", "/tmp"
-  ]
+  ],
+  "doneNotify": { "afterSeconds": 30 },
+  "autoFormat": { "format": true, "commentRules": true }
 }

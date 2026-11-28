@@ -1,0 +1,8 @@
+{
+  "name": "secrets-guard",
+  "version": "0.1.0",
+  "description": "Asks before Claude reads or prints credentials (.env, keys, ~/.aws/credentials, env dumps) or writes a literal token into a file or command.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "secrets", "safety"]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "ticket-context: adds the branch's ticket to the first prompt and a /ticket command",
+  "modules": ["./ticket.mjs"]
+}
