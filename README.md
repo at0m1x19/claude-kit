@@ -10,7 +10,8 @@ A personal kit for Claude Code:
 - **test-feedback**: long test runs are cut to the failures and the summary; after an edit Claude is told which tests cover the file;
 - **done-notify**: a notification when a long turn finishes or Claude asks you something;
 - **ticket-context**: the ticket named in the branch (`QA-123`, `#123`) is handed to Claude from Jira, Linear or GitHub;
-- **auto-format**: ruff or prettier after each edit, and the comment rules: no comment blocks, history or banners.
+- **auto-format**: ruff or prettier after each edit, and the comment rules: no comment blocks, history or banners;
+- **answer-mark**: the final answer of each turn is framed and titled, so it stands out from the narration between tool calls.
 
 Tested on Claude Code 2.1.332. The mods need version 2.1.287 or newer (`claude update`).
 
@@ -146,6 +147,16 @@ Set the variables in your shell profile or in the `env` block of `~/.claude/sett
 
   Tool directives (`# noqa`, `// eslint-disable`, `#!`, `@ts-expect-error`, ...) and existing comments you did not touch are left alone. Applies to code and config files (Python, shell, YAML, TOML, JS/TS, Go, Java, CSS, ...), not to Markdown. `/comments off` turns the rules off for the session when you really want a comment.
 
+## What answer-mark does
+
+When a turn ends, its final answer gets a rounded frame with an **Answer** title, so you can tell where the narration between tool calls stops and the result starts. Text Claude wrote between tool calls is left as it is.
+
+- `/answer` scrolls back to the start of the last answer (in the fullscreen layout, `/tui fullscreen`).
+- After an answer longer than 30 lines, a **↑ Jump to the answer** button sits above the prompt until your next message.
+- `/answer header` draws only a title line above the answer instead of a frame, `/answer off` turns it off, `/answer frame` brings the frame back. The choice is remembered on this machine.
+
+It only changes what is drawn: Claude reads nothing extra and the transcript is unchanged.
+
 ## Status line
 
 ```
@@ -169,7 +180,7 @@ echo '{}' | ./statusline/statusline.sh          # status line on empty input
 ## Uninstall
 
 ```bash
-for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format; do
+for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark; do
   claude plugin uninstall "$p@gr-kit"
 done
 claude plugin marketplace remove gr-kit

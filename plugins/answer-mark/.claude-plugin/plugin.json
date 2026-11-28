@@ -1,0 +1,9 @@
+{
+  "name": "answer-mark",
+  "version": "0.1.0",
+  "description": "Frames the final answer of each turn so it stands out from the narration between tool calls; /answer jumps back to its start.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "transcript", "readability"],
+  "types": "./types/index.d.ts"
+}

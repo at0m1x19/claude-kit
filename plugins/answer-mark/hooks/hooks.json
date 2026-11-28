@@ -1,0 +1,4 @@
+{
+  "description": "answer-mark: frames each turn's final answer, plus /answer and a jump button",
+  "modules": ["./answer.tsx"]
+}

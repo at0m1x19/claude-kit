@@ -44,6 +44,11 @@
       "name": "auto-format",
       "source": "./plugins/auto-format",
       "description": "Runs ruff or prettier on a file after Claude edits it (only where the project configures them), and refuses edits that add multi-line, historical, decorative or overlong comments."
+    },
+    {
+      "name": "answer-mark",
+      "source": "./plugins/answer-mark",
+      "description": "Frames the final answer of each turn so it stands out from the narration between tool calls; /answer jumps back to its start."
     }
   ]
 }
