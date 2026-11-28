@@ -54,6 +54,11 @@
       "name": "agent-progress",
       "source": "./plugins/agent-progress",
       "description": "An animated row per running subagent above the prompt: what it is doing, for how long, how many tool calls and tokens, and its latest action."
+    },
+    {
+      "name": "ask-form",
+      "source": "./plugins/ask-form",
+      "description": "Claude asks its questions as an interactive form (pick an option or type your own) instead of a list at the end of the answer."
     }
   ]
 }

@@ -1,0 +1,9 @@
+{
+  "name": "ask-form",
+  "version": "0.1.0",
+  "description": "Claude asks its questions as an interactive form (pick an option or type your own) instead of a list at the end of the answer.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "questions", "AskUserQuestion"],
+  "types": "./types/index.d.ts"
+}

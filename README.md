@@ -13,6 +13,7 @@ A personal kit for Claude Code:
 - **auto-format**: ruff or prettier after each edit, and the comment rules: no comment blocks, history or banners;
 - **answer-mark**: the final answer of each turn is framed and titled, so it stands out from the narration between tool calls;
 - **agent-progress**: an animated row per running subagent above the prompt.
+- **ask-form**: Claude asks its questions as an interactive form instead of a list at the end of the answer.
 
 Tested on Claude Code 2.1.332. The mods need version 2.1.287 or newer (`claude update`).
 
@@ -172,15 +173,22 @@ While subagents run, each gets a row above the prompt, with a spinner:
 
 The task, the agent type, how long it has run, its tool calls and tokens so far, and its latest action. A finished agent shows `✔` (`✘` if it failed, `■` if you stopped it) for a few seconds, then its row goes. When there are more agents than rows, the rest are counted (`+2 more agents`). Nothing is added to Claude's context.
 
+
+## What ask-form does
+
+When Claude needs you to choose or decide something, it asks in Claude Code's question form: each question with 2-4 options to pick from, and a field to type your own answer. Up to 4 questions at a time; with more, the next batch comes after you answer. No more numbered questions at the end of a long answer that you have to copy and answer one by one.
+
+- Claude is told this in its system prompt (a few lines, cached with the rest of it).
+- If an answer still ends with questions written as text, a row appears above the prompt: `Claude asked 3 questions in text  [Answer in a form]`. The button (or `/ask`) has Claude ask them again as a form. The row goes away as soon as you type your own reply.
 ## Status line
 
 ```
 my-service · wt:flaky-login · Branch: fix/flaky-login · Uncommitted changes: 3 · api-endpoints · PR#42 · aws:acme-prod-admin
-Opus high │ ▓▓▓▓▓▓░░░░ 63% │ $1.23 │ 5h 23% (1h30) · 7d 41%
+Opus high │ ▓▓▓▓▓▓░░░░ 63% │ $1.23 │ 5h ▰▰▱▱▱▱▱▱ 23% ↻ 1h30 │ 7d ▰▰▰▱▱▱▱▱ 41% ↻ 4d 6h
 ```
 
 - A prod AWS profile is red, others are grey.
-- On a personal subscription it shows the 5h and 7d limits (and the time until the 5h reset). Behind a company gateway with a spend limit: `spend $314/$1000 (31%) monthly`.
+- On a personal subscription it shows the 5-hour and weekly limits, each as a bar with the share used and the time until it resets (`↻ 3h57`, `↻ 4d 6h`). Behind a company gateway with a spend limit: `spend $314/$1000 (31%) monthly`.
 - Context and limits: green below 50%, yellow below 80%, red above.
 - The count of uncommitted changes is cached for 15 seconds and hidden when there are none.
 
@@ -195,7 +203,7 @@ echo '{}' | ./statusline/statusline.sh          # status line on empty input
 ## Uninstall
 
 ```bash
-for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress; do
+for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form; do
   claude plugin uninstall "$p@gr-kit"
 done
 claude plugin marketplace remove gr-kit
