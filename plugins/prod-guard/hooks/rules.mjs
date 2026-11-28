@@ -83,7 +83,7 @@ export function isSafeRmTarget(target, cfg, cwd = null, cdAway = false) {
   if (/^[~$]/.test(t) && !/^\$TMPDIR(\/|$)/.test(t)) return false;
   return cfg.safeRmPaths.some((raw) => {
     const s = cleanPath(raw);
-    if (s.startsWith("/") || s.startsWith("$")) return t === s || t.startsWith(`${s}/`);
+    if (s.startsWith("/") || s.startsWith("$")) return t.startsWith(`${s}/`) && t.length > s.length + 1;
     if (t.startsWith("/") || t.startsWith("$") || cdAway) return false;
     if (t === s || t.startsWith(`${s}/`)) return true;
     return ANYWHERE_SAFE.has(s) && (t.endsWith(`/${s}`) || t.includes(`/${s}/`));
@@ -148,7 +148,7 @@ function gitRule(seg, ctx) {
     const dd = rest.indexOf("--");
     const positional = (dd === -1 ? rest : rest.slice(0, dd)).filter((a) => !a.startsWith("-"));
     const creates = /[bB]/.test(short) || rest.includes("--orphan");
-    const fileLike = positional.some((p) => p === "." || FILE_EXT.test(p));
+    const fileLike = positional.some((p) => p === "." || FILE_EXT.test(p) || PLAIN_FILES.test(p));
     if (rest.includes("--force") || rest.includes("--patch") || /[fp]/.test(short) || (dd !== -1 && dd < rest.length - 1)
         || (!creates && (fileLike || positional.length >= 2))) {
       return ask(`git checkout ${rest.join(" ")}`, discardReason);
@@ -164,6 +164,7 @@ function gitRule(seg, ctx) {
   return allow;
 }
 
+const PLAIN_FILES = /(^|\/)(Makefile|Dockerfile|Procfile|Gemfile|Rakefile|Jenkinsfile|Vagrantfile|Brewfile|Justfile|README|LICENSE|CHANGELOG|CODEOWNERS)$/;
 const FILE_EXT = /\.(py|pyi|[cm]?[jt]sx?|json|md|ya?ml|toml|css|scss|html|go|rs|java|kt|rb|php|sh|txt|cfg|ini|lock|sql|xml|vue|svelte)$/i;
 
 const PUSH_VALUE_OPTS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
@@ -257,6 +258,8 @@ function awsRule(seg, ctx) {
       || service === "configure" || service === "help" || service === "") {
     return allow;
   }
+  const [, , from = "", to = ""] = positional;
+  if (service === "s3" && (op === "cp" || op === "sync") && from.startsWith("s3://") && !to.startsWith("s3://")) return allow;
   const syncDelete = service === "s3" && op === "sync" && args.includes("--delete");
   if (AWS_DESTRUCTIVE.test(op) || syncDelete) return deny(label, `destructive operation in a prod AWS account (profile ${profile})`);
   if (AWS_READ.test(op)) return allow;
@@ -301,7 +304,7 @@ function packageInstall(seg) {
   return ["npm", "yarn", "pnpm", "bun"].includes(seg.cmd) && ["install", "i", "ci", "add"].includes(seg.args[0]);
 }
 
-/** Prod markers where an environment is picked: env values, hosts, env-like flags, deploy arguments. */
+/** A prod marker where an environment is picked: env values, hosts, env flags, deploy args. */
 export function prodTargetHit(seg, cfg, shellEnv = {}) {
   const lower = seg.text.toLowerCase();
   const host = cfg.prodHosts.find((h) => lower.includes(h.toLowerCase()));
@@ -415,7 +418,7 @@ function readOnlyCall(seg) {
   const words = seg.args.filter((a, i) => !a.startsWith("-") && !/^-/.test(seg.args[i - 1] ?? "") || i === 0 && !a.startsWith("-"));
   if (seg.cmd === "ssh" || seg.cmd === "mosh") {
     const remote = words.slice(1).join(" ");
-    return remote !== "" && READ_REMOTE.test(remote);
+    return remote !== "" && !/[;&|>`\n]|\$\(/.test(remote) && READ_REMOTE.test(remote);
   }
   return words.some((w) => READ_VERBS.has(w.toLowerCase())) && !words.some((w) => MUTATE.test(w));
 }
@@ -435,11 +438,7 @@ function leavesSessionDir(target, cwd) {
   return target.startsWith("/") && !(cwd && (target === cwd || target.startsWith(`${cwd}/`)));
 }
 
-/**
- * Classifies a Bash command.
- * ctx: { config, envAwsProfile?, currentBranch?, cwd?, kubeContext? } (each a string or null)
- * Returns { action: "allow" } or { action: "ask" | "deny", label, reason }.
- */
+/** allow, or ask/deny with label and reason; ctx: config, envAwsProfile, currentBranch, cwd, kubeContext. */
 export function classify(command, ctx) {
   const shellEnv = {};
   const full = {

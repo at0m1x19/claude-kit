@@ -29,7 +29,7 @@ export function describeCall(tool: string, input: Record<string, unknown>): stri
 
 export type Listed = { id: string; description: string; type: string; status: string; startTime: number; tokenCount: number; parentId?: string }
 
-/** Merges the engine's agent list with what this plugin saw, dropping rows finished long enough ago. */
+/** The engine's agent list merged with what this plugin saw; long-finished rows dropped. */
 export function mergeRows(prev: readonly AgentRow[], listed: readonly Listed[], seen: ReadonlyMap<string, { tools: number; last: string }>, now: number): AgentRow[] {
   const rows: AgentRow[] = []
   for (const a of listed) {

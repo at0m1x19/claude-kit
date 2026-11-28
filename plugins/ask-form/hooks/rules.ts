@@ -12,7 +12,7 @@ export const FORM_REQUEST = 'Ask me the questions from your last message again w
 
 const TAIL_LINES = 40
 
-/** Questions put to the reader near the end of an answer: lines that end in "?" outside code and quotes. */
+/** Lines ending in "?" near the end of an answer, outside code and quotes. */
 export function textQuestions(answer: string): string[] {
   const lines = String(answer ?? '').split('\n')
   let inCode = false

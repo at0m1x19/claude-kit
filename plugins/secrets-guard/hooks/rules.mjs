@@ -14,10 +14,27 @@ const SECRET_KEY_EXT = /\.(pem|key|p12|pfx|jks|keystore|tfvars|tfstate)$/i;
 const SECRET_DIR = /(^|\/)\.(ssh|aws|kube|gnupg)\/$/;
 const PUBLIC_PEM = /(cert|^ca[._-]|^ca$|chain|bundle|crt|pub)/i;
 
+const MAX_EXPANSIONS = 64;
+
 function expandBraces(p) {
-  const m = /\{([^{}]*,[^{}]*)\}/.exec(p);
-  if (!m) return [p];
-  return m[1].split(",").flatMap((alt) => expandBraces(p.slice(0, m.index) + alt + p.slice(m.index + m[0].length)));
+  if (p.length > 300 || /[\s"':]/.test(p)) return [p];
+  let out = [p];
+  for (let round = 0; round < 6; round += 1) {
+    const next = [];
+    let grew = false;
+    for (const one of out) {
+      const m = /\{([^{}]*,[^{}]*)\}/.exec(one);
+      if (!m) {
+        next.push(one);
+        continue;
+      }
+      grew = true;
+      for (const alt of m[1].split(",")) next.push(one.slice(0, m.index) + alt + one.slice(m.index + m[0].length));
+    }
+    out = next.slice(0, MAX_EXPANSIONS);
+    if (!grew) break;
+  }
+  return out;
 }
 
 function plainSecretPath(p, home) {
@@ -35,7 +52,7 @@ function plainSecretPath(p, home) {
   return absolute !== null && HOME_SECRETS.some((re) => re.test(absolute));
 }
 
-/** True for a path whose file is likely to hold credentials; globs and {a,b} count when they can match one. */
+/** True for a path likely to hold credentials; a glob counts when it names a secret. */
 export function isSecretPath(path, home = "") {
   let p = String(path ?? "").trim();
   if (!p || p.startsWith("!")) return false;
@@ -133,6 +150,8 @@ function printsCredential(seg) {
   if ((seg.cmd === "terraform" || seg.cmd === "tofu") && a === "state" && b === "pull") return "terraform state pull";
   const listsOnly = seg.args.some((x) => /^(--services|--volumes|--profiles|--images|--networks|--hash|-q|--quiet)$/.test(x));
   if (((seg.cmd === "docker" && a === "compose" && b === "config") || (seg.cmd === "docker-compose" && a === "config")) && !listsOnly) return "docker compose config";
+  if (seg.cmd === "kubectl" && seg.args.includes("exec") && seg.args.slice(seg.args.indexOf("--") + 1).some((x) => x === "env" || x === "printenv")
+      && seg.args.includes("--")) return "pod environment";
   if ((seg.cmd === "docker" || seg.cmd === "podman") && a === "exec" && seg.args.slice(1).some((x) => x === "env" || x === "printenv")) return "container environment";
   return null;
 }
@@ -169,12 +188,12 @@ function scriptText(seg) {
 }
 
 function withoutCapturedSecrets(command) {
-  return String(command ?? "")
-    .replace(/[^|;&\n]+\|\s*(?=[^|;&\n]*--password-stdin)/g, "true | ")
+  const text = String(command ?? "");
+  return (text.includes("--password-stdin") ? text.replace(/[^|;&\n]+\|\s*(?=[^|;&\n]*--password-stdin)/g, "true | ") : text)
     .replace(/\b([A-Za-z_]\w*)=\$\((?:[^()]|\([^()]*\))*\)/g, "$1=captured");
 }
 
-/** What in a Bash command would show secrets: secret files it reads or sends, credential printers, or environment dumps. */
+/** Secret files a command reads or sends, credential printers, and environment dumps. */
 export function bashExposure(command, home = "") {
   const found = [];
   let dir = "";

@@ -38,7 +38,7 @@ export const register: Register = (on) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (e.origin === undefined || e.origin.kind === 'composer') await update($, pending, () => 0)
+    if (!e.isMeta && (e.origin === undefined || ['composer', 'bridge', 'sdk'].includes(e.origin.kind))) await update($, pending, () => 0)
     return next(e)
   })
 

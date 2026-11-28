@@ -28,11 +28,7 @@ export function corpusOf(messages) {
   return normalize(parts.join("\n"));
 }
 
-/**
- * True when the pasted text came from the conversation. The whole selection
- * matching is the easy case; a selection across paragraphs, tables or lists can
- * render differently, so it also passes when most of its lines are found.
- */
+/** True when the paste came from the conversation: whole, or most of its lines for rendered blocks. */
 export function isFromTranscript(pasted, corpus) {
   const whole = normalize(pasted);
   if (whole.length < 12 || corpus.length === 0) return false;
@@ -59,11 +55,7 @@ export function quoteLines(pasted, maxLines = 40) {
   return lines;
 }
 
-/**
- * What goes into the prompt box in place of the raw paste: a blank line before
- * the quote when the draft already has text, the quote, then a new line where
- * the cursor lands for the reply.
- */
+/** The quote that replaces the raw paste, spaced from earlier text, cursor on a fresh line. */
 export function formatQuote(pasted, before) {
   const body = quoteLines(pasted).map((l) => (l.trim() === "" ? ">" : `> ${l}`)).join("\n");
   let lead = "";

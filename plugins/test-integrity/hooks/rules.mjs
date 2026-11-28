@@ -7,10 +7,10 @@ export function isTestFile(path) {
 
 const ALWAYS_PASSES = /^\s*assert\s+(True|1)\s*(#.*)?$|expect\(\s*true\s*\)\.toBe\(\s*true\s*\)|assertTrue\(\s*True\s*\)/;
 const SKIPS = [
-  [/@pytest\.mark\.(skip|skipif)\b|\bpytest\.skip\(|@unittest\.skip|\.skipTest\(/, "skips a test"],
-  [/@pytest\.mark\.xfail\b|\bpytest\.xfail\(/, "marks a test as expected to fail"],
+  [/\bpytest\.mark\.(skip|skipif)\b|\bpytest\.skip\(|@unittest\.skip|\.skipTest\(/, "skips a test"],
+  [/\bpytest\.mark\.xfail\b|\bpytest\.xfail\(/, "marks a test as expected to fail"],
   [/\b(test|it|describe)(\.describe)?\.skip\b|\b(xit|xdescribe|xtest)\(|\btest\.fixme\b/, "skips a test"],
-  [/\b(test|it|describe)(\.describe)?\.only\b|\bfit\(|\bfdescribe\(/, "runs only one test (.only), so the others stop running"],
+  [/\b(test|it|describe)(\.describe)?\.only\b|(?<![.\w$])(fit|fdescribe)\(/, "runs only one test (.only), so the others stop running"],
   [/\btest\.fail\(/, "marks a test as expected to fail"],
   [/@pytest\.mark\.flaky\b|--reruns\b|\bjest\.retryTimes\(|\.configure\(\s*\{[^}]*\bretries\b|^\s*retries\s*:/, "adds retries, which hide a failure"],
   [/\btest\.slow\(\s*\)/, "marks a test as slow, tripling its timeout"],
@@ -19,7 +19,8 @@ const SKIPS = [
 ];
 const ASSERTION = /\bassert\b|\bexpect\(|\bassert[A-Z]\w*\(|\.should\b|\bassert_\w+\(|\.to(Be|Equal|Have|Contain|Match|Throw)/;
 const TEST_DEF = /^\s*(async\s+)?def\s+test_\w*|^\s*(test|it)(\.\w+)?\(\s*['"`]/;
-const TIMEOUT = /\b(timeout|setTimeout|slow)\b\D{0,12}?(\d[\d_]*)/i;
+const TIMEOUT = /\b(timeout|testTimeout|setTimeout|slow)\b\D{0,12}?(\d[\d_]*)/i;
+const DEFAULT_TIMEOUT = { timeout: 30000, testtimeout: 5000, settimeout: 30000, slow: 0 };
 
 function lineDiff(before, after) {
   const old = new Map();
@@ -56,7 +57,8 @@ export function weakenings(path, before, after) {
   const was = Math.max(0, ...removed.map((l) => TIMEOUT.exec(l)).filter(Boolean).map((m) => number(m[2])));
   for (const line of added) {
     const m = TIMEOUT.exec(line);
-    if (m && number(m[2]) > was && (was > 0 || /\bslow\b/i.test(m[1]))) found.push(`raises a timeout: ${line.trim()}`);
+    const base = was > 0 ? was : DEFAULT_TIMEOUT[m?.[1].toLowerCase()] ?? 30000;
+    if (m && number(m[2]) > base && (was > 0 || TEST_CONFIG.test(path) || /\bslow\b/i.test(m[1]))) found.push(`raises a timeout: ${line.trim()}`);
   }
   return [...new Set(found)];
 }

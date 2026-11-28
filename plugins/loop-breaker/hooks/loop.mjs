@@ -1,8 +1,8 @@
-import { expectedToFail, FAIL_LIMIT, failed, normalize, retryNote, revertNote } from "./rules.mjs";
+import { expectedToFail, FAIL_LIMIT, failed, normalize, output, retryNote, revertNote, signature } from "./rules.mjs";
 
 const failures = new Map();
-const changedSince = new Map();
-let generation = 0;
+const lastError = new Map();
+const USER_ORIGINS = new Set(["composer", "bridge", "sdk"]);
 const edits = new Map();
 const reverts = new Map();
 
@@ -12,9 +12,9 @@ function failOpen($, e, next) {
 
 export function register(on) {
   on("prompt.submit", async ($, e, next) => {
-    if (e.origin === undefined || e.origin.kind === "composer") {
+    if (!e.isMeta && (e.origin === undefined || USER_ORIGINS.has(e.origin.kind))) {
       failures.clear();
-      changedSince.clear();
+      lastError.clear();
       edits.clear();
       reverts.clear();
     }
@@ -25,29 +25,24 @@ export function register(on) {
     const ran = await next(e);
     if (ran.deny !== undefined) return ran;
     const key = `${e.agentId ?? "main"}:${normalize(e.command)}`;
-    if (!failed(ran) || expectedToFail(e.command)) {
+    if (!failed(ran, e.command) || expectedToFail(e.command)) {
       failures.delete(key);
+      lastError.delete(key);
       return ran;
     }
-    const sameCode = changedSince.get(key) === generation;
-    changedSince.set(key, generation);
-    const times = sameCode ? (failures.get(key) ?? 0) + 1 : 1;
+    const sig = signature(output(ran));
+    const same = lastError.get(key) === sig;
+    lastError.set(key, sig);
+    const times = same ? (failures.get(key) ?? 0) + 1 : 1;
     failures.set(key, times);
     if (times < FAIL_LIMIT) return ran;
     if (times === FAIL_LIMIT) await notify($, `The same command failed ${times} times: ${normalize(e.command).slice(0, 80)}`);
     return { ...ran, context: [...(ran.context ?? []), retryNote(normalize(e.command), times)] };
   }).catch(failOpen);
 
-  on("tool.call", { tool: "Write" }, async ($, e, next) => {
-    const ran = await next(e);
-    if (ran.deny === undefined && !ran.isError) generation += 1;
-    return ran;
-  }).catch(failOpen);
-
   on("tool.call", { tool: "Edit" }, async ($, e, next) => {
     const ran = await next(e);
     if (ran.deny !== undefined || ran.isError) return ran;
-    generation += 1;
     const key = `${e.agentId ?? "main"}:${e.file_path}`;
     const past = edits.get(key) ?? [];
     const undoes = past.some((p) => p.old === e.new_string && p.new === e.old_string && !onlyAdded(p.old, p.new));

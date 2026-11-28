@@ -1,13 +1,3 @@
-// reply-quote: paste a piece of Claude's answer into the prompt and it lands as
-// a `> quote` with the cursor under it, ready for your comment. Repeat for as
-// many pieces as you like, then send: Claude is told to answer each quote.
-//
-// Only pastes that come from this conversation (recent answers and tool output)
-// are turned into quotes; anything else is pasted as is. /quote off turns it off.
-//
-// The host reads on(...) and $.noun.method(...) from source, so they are
-// spelled literally, and helpers that take $ are top-level functions here.
-
 import { corpusOf, formatQuote, hasQuote, isFromTranscript, REPLY_CONTEXT } from "./text.mjs";
 
 const RECENT = 40;
@@ -56,8 +46,7 @@ export function register(on) {
     quotedInDraft = true;
     return next({ ...e, inputText: formatQuote(pasted, e.text.slice(0, e.start)) });
   });
-  // No .catch on purpose: a hook that fails before next() is skipped, so the
-  // paste then lands as is and is never lost.
+  // No .catch: a hook that fails before next() is skipped, so the paste still lands.
 
   on("prompt.submit", async ($, e, next) => {
     if (!quotedInDraft || e.isMeta || e.command || (e.origin !== undefined && e.origin.kind !== "composer")) {

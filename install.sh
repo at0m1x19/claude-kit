@@ -7,7 +7,7 @@
 #   ./install.sh --no-mods         only the status line
 set -euo pipefail
 
-KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 SETTINGS="$CLAUDE_DIR/settings.json"
 CONFIG="$CLAUDE_DIR/claude-kit.json"
@@ -104,10 +104,12 @@ if [ $DO_GUARD -eq 1 ]; then
   else
     say "adding marketplace $MARKETPLACE from $KIT_DIR"
     claude plugin marketplace add "$KIT_DIR" >/dev/null
+    MOVED=1
   fi
-  INSTALLED=$(claude plugin list --json 2>/dev/null || echo '[]')
+  INSTALLED=$(claude plugin list --json 2>/dev/null) || die "claude plugin list failed; run it by hand to see why"
   touch "$INSTALLED_LIST"
   SKIPPED=""
+  FAILED=""
   for name in $PLUGINS; do
     id="$name@$MARKETPLACE"
     if printf '%s' "$INSTALLED" | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null 2>&1; then
@@ -118,11 +120,19 @@ if [ $DO_GUARD -eq 1 ]; then
       SKIPPED="$SKIPPED $name"
     else
       say "installing $id"
-      claude plugin install "$id" >/dev/null
-      grep -qx "$name" "$INSTALLED_LIST" || echo "$name" >> "$INSTALLED_LIST"
+      if claude plugin install "$id" >/dev/null; then
+        grep -qx "$name" "$INSTALLED_LIST" || echo "$name" >> "$INSTALLED_LIST"
+      else
+        warn "install failed; try: claude plugin install $id"
+        FAILED="$FAILED $name"
+      fi
     fi
   done
-  ok "mods installed or updated (check in a session: /plugin → Installed, /guard, /quote)"
+  if [ -n "$FAILED" ]; then
+    warn "mods that failed to install:$FAILED"
+  else
+    ok "mods installed or updated (check in a session: /plugin → Installed, /guard, /quote)"
+  fi
   if [ -n "$SKIPPED" ]; then
     warn "not reinstalled, you removed them:$SKIPPED (to get one back: claude plugin install <name>@$MARKETPLACE)"
   fi

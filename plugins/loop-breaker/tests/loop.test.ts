@@ -36,12 +36,18 @@ test("undoing an earlier edit is pointed out", async ($, on) => {
   expect(back.context?.[0]).toContain("undoes an earlier edit");
 });
 
-test("third review: edits between runs reset the count; searches and debug-line removal are not loops", async ($, on) => {
-  setup(on);
+test("a changing error is progress; searches and debug-line removal are not loops", async ($, on) => {
+  let n = 0;
+  on("ui.notify", () => ({ value: { isSent: true } }));
+  on("prompt.submit", ($, e) => ({ text: e.text }));
+  on("tool.call", ($, e) => {
+    if (e.tool !== "Bash") return { result: { ok: true } };
+    n += 1;
+    return { isError: true, result: `Exit code 1\nE   AssertionError: case ${n}`, text: `Exit code 1\nE   AssertionError: case ${n}` };
+  });
   for (let i = 0; i < 3; i += 1) {
     const out = await $.tool.call({ tool: "Bash", command: "pytest tests/x.py" });
     expect(out.context).toBeUndefined();
-    await $.tool.call({ tool: "Edit", file_path: `/r/a${i}.py`, old_string: "a", new_string: "b" });
   }
   for (let i = 0; i < 3; i += 1) expect((await $.tool.call({ tool: "Bash", command: "grep -rn foo src" })).context).toBeUndefined();
   await $.tool.call({ tool: "Edit", file_path: "/r/d.py", old_string: "x = 1", new_string: "x = 1\nprint(x)" });

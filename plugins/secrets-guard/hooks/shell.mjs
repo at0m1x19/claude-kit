@@ -1,7 +1,7 @@
-// Shell parsing shared by prod-guard, commit-guard and secrets-guard; keep the three copies identical.
+// Shared by prod-guard, commit-guard and secrets-guard: keep the three copies identical.
 
 const MAX_DEPTH = 4;
-/** Openers outside quotes and arithmetic become `<<heredocN`, bodies[N] holding the text; no terminator, no heredoc. */
+/** Heredocs outside quotes become `<<heredocN` with bodies[N]; one with no terminator stays text. */
 export function extractHeredocs(command) {
   const s = String(command ?? "");
   const bodies = [];
@@ -198,6 +198,51 @@ export function splitCommand(command) {
   return splitParts(command).map((p) => p.text);
 }
 
+function closingParen(s, from) {
+  let depth = 1;
+  let quote = null;
+  let tags = [];
+  for (let j = from; j < s.length; j += 1) {
+    const c = s[j];
+    if (quote) {
+      if (c === "\\" && quote === '"') j += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === "\\") {
+      j += 1;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      continue;
+    }
+    if (c === "<" && s[j + 1] === "<" && s[j + 2] !== "<") {
+      const m = /^<<-?\s*(['"]?)([A-Za-z_]\w*)\1/.exec(s.slice(j));
+      if (m) {
+        tags.push(m[2]);
+        j += m[0].length - 1;
+        continue;
+      }
+    }
+    if (c === "\n" && tags.length > 0) {
+      let pos = j + 1;
+      for (const tag of tags) {
+        const rest = s.slice(pos).split("\n");
+        const end = rest.findIndex((line) => line.trim() === tag);
+        if (end === -1) break;
+        pos += rest.slice(0, end + 1).join("\n").length + 1;
+      }
+      tags = [];
+      j = pos - 1;
+      continue;
+    }
+    if (c === "(") depth += 1;
+    else if (c === ")" && (depth -= 1) === 0) return j;
+  }
+  return s.length;
+}
+
 /** Bodies of $(...), `...`, <(...) and >(...) outside single quotes. */
 export function substitutions(command) {
   const found = [];
@@ -211,14 +256,9 @@ export function substitutions(command) {
     if (c === "'") single = !single;
     if (single) continue;
     if ((c === "$" || c === "<" || c === ">") && command[i + 1] === "(" && command[i + 2] !== "(") {
-      let depth = 1;
-      let j = i + 2;
-      for (; j < command.length && depth > 0; j += 1) {
-        if (command[j] === "(") depth += 1;
-        else if (command[j] === ")") depth -= 1;
-      }
-      found.push(command.slice(i + 2, j - 1));
-      i = j - 1;
+      const end = closingParen(command, i + 2);
+      found.push(command.slice(i + 2, end));
+      i = end;
     } else if (c === "`") {
       const end = command.indexOf("`", i + 1);
       if (end === -1) break;
@@ -414,12 +454,15 @@ function nested(seg, bodies) {
   if (seg.cmd === "eval") return [seg.args.join(" ")];
   if (seg.cmd === "trap" && seg.args[0] && !seg.args[0].startsWith("-")) return [seg.args[0]];
   if (seg.cmd === "find") {
+    const names = seg.args.filter((a, i) => /^-(i?name|i?path)$/.test(seg.args[i - 1] ?? ""));
+    const found = names.length === 1 ? names[0] : "{}";
     const out = [];
     seg.args.forEach((a, i) => {
       if (!FIND_EXEC.has(a)) return;
       const rest = seg.args.slice(i + 1);
       const end = rest.findIndex((w) => w === ";" || w === "+");
-      out.push((end === -1 ? rest : rest.slice(0, end)).map((w) => (/[\s'"]/.test(w) ? `'${w}'` : w)).join(" "));
+      const words = (end === -1 ? rest : rest.slice(0, end)).map((w) => (w === "{}" ? found : w));
+      out.push(words.map((w) => (/[\s'"]/.test(w) ? `'${w}'` : w)).join(" "));
     });
     return out;
   }

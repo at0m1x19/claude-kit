@@ -1,17 +1,3 @@
-// prod-guard: holds risky Bash commands before they run.
-//
-//  deny  → the command never runs; Claude reads why (force-push to main,
-//          destructive aws on a prod profile, rm -rf ~).
-//  ask   → the session stops on a question ("Needs input" in agent view) and a
-//          system notification goes out; the command runs only on "Run".
-//  allow → passes on to Claude Code's usual permission check.
-//
-// Config: ~/.claude/claude-kit.json (shared with the status line). /guard shows
-// what is loaded and the last decisions; /guard reload re-reads the file.
-//
-// The host reads on(...) and $.noun.method(...) from source, so they are
-// spelled literally, and helpers that take $ are top-level functions here.
-
 import { classify, needsCurrentBranch, needsKubeContext, normalizeConfig } from "./rules.mjs";
 
 const RUN = "Run";
@@ -43,10 +29,13 @@ export function register(on) {
     return { text: describe() };
   });
 
-  on("tool.call", { tool: "Bash" }, guardBash).catch(async ($, e, next) => {
-    // Fail closed: if the guard itself breaks, the command does not run.
-    return { deny: `prod-guard failed (${next.error.kind}: ${next.error.message}), so this command was not run. Tell the user; do not retry it unless they ask.` };
-  });
+  on("tool.call", { tool: "Bash" }, guardBash).catch(failClosed);
+}
+
+function failClosed($, e, next) {
+  return next.called
+    ? next(e)
+    : { deny: `prod-guard failed (${next.error.kind}: ${next.error.message}), so this command was not run. Tell the user; do not retry it unless they ask.` };
 }
 
 async function guardBash($, e, next) {

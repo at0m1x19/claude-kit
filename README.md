@@ -167,6 +167,7 @@ When a turn ends, its final answer gets a rounded frame with an **Answer** title
 - `/answer` scrolls back to the start of the last answer (in the fullscreen layout, `/tui fullscreen`).
 - After an answer longer than 30 lines, a **↑ Jump to the answer** button sits above the prompt until your next message.
 - `/answer header` draws only a title line above the answer instead of a frame, `/answer off` turns it off, `/answer frame` brings the frame back. The choice is remembered on this machine.
+- Your own messages are drawn in green with a `❯` mark, so you can find your questions when scrolling. `/answer mine off` turns that off, `/answer mine on` back on.
 
 It only changes what is drawn: Claude reads nothing extra and the transcript is unchanged.
 
@@ -206,7 +207,7 @@ On Deny, Claude is told to fix the code under test, or to explain why the test i
 
 ## What verify-gate does
 
-It notes every code file Claude (or a subagent) edits and every test run (`pytest`, `playwright test`, `npm test`, …) and whether it passed. When an answer says the work is done ("fixed", "passes", "готово", "работает") while code changed after the last passing run, or the last run failed, a row appears above the prompt:
+It notes every code file Claude (or a subagent) edits and every test run (`pytest`, `playwright test`, `npm test`, …) and whether it passed, failures piped through `| tail` included. When an answer to a request in which Claude edited code or ran tests says the work is done ("fixed", "passes", "готово", "работает") while code changed after the last passing run, or the last run failed, a row appears above the prompt:
 
 `Claude says it is done, but 2 files changed after the last passing test run  [Run the tests]`
 
@@ -214,7 +215,7 @@ The button asks Claude to run the tests that cover those files and fix what fail
 
 ## What loop-breaker does
 
-- When the same command fails a third time since your last message (`pytest -x`, `pytest -x 2>&1 | tail -20` count as the same), Claude is told to stop re-running it, write down the error and its hypotheses, and try something else or ask you. You get a system notification.
+- When the same command fails a third time in a row with the same error since your last message (`pytest -x`, `pytest -x 2>&1 | tail -20` count as the same; a different error counts as progress), Claude is told to stop re-running it, write down the error and its hypotheses, and try something else or ask you. You get a system notification.
 - When an edit undoes an earlier edit of the same file, Claude is told it is going back and forth; on the second time you get a notification.
 
 Both reset when you send a message.
@@ -246,8 +247,9 @@ for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-no
   claude plugin uninstall "$p@gr-kit"
 done
 claude plugin marketplace remove gr-kit
-jq 'del(.statusLine)' ~/.claude/settings.json > /tmp/s && mv /tmp/s ~/.claude/settings.json
-rm ~/.claude/statusline.sh
+dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+jq 'del(.statusLine)' "$dir/settings.json" > "$dir/settings.json.new" && cat "$dir/settings.json.new" > "$dir/settings.json" && rm "$dir/settings.json.new"
+rm "$dir/statusline.sh" "$dir/claude-kit-installed.txt"
 ```
 
 ## If a mod does not load

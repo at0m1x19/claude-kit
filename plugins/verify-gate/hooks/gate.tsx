@@ -5,8 +5,10 @@ import { bandText, claimsDone, failedRun, isCode, isTestCommand, shortPath, veri
 
 const unverified = atom({ plugin: 'verify-gate', key: 'unverified' } as const, null as Unverified)
 
+const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 const edited = new Set<string>()
 let failed: string | null = null
+let active = false
 let cwd = ''
 
 export const register: Register = (on) => {
@@ -27,7 +29,10 @@ export const register: Register = (on) => {
   on('tool.call', { tool: ['Edit', 'Write'] }, async ($, e, next) => {
     const ran = await next(e)
     const path = String((e as { file_path?: unknown }).file_path ?? '')
-    if (!('deny' in ran && ran.deny !== undefined) && !ran.isError && isCode(path)) edited.add(path)
+    if (!('deny' in ran && ran.deny !== undefined) && !ran.isError && isCode(path)) {
+      edited.add(path)
+      active = true
+    }
     return ran
   })
 
@@ -35,6 +40,7 @@ export const register: Register = (on) => {
     const ran = await next(e)
     const command = String((e as { command?: unknown }).command ?? '')
     if (!('deny' in ran && ran.deny !== undefined) && isTestCommand(command)) {
+      active = true
       if (failedRun(ran)) {
         failed = command.length > 120 ? `${command.slice(0, 119)}…` : command
       } else {
@@ -46,10 +52,9 @@ export const register: Register = (on) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (!e.isMeta && !e.command && (e.origin === undefined || e.origin.kind === 'composer')) {
+    if (!e.isMeta && !e.command && (e.origin === undefined || USER_ORIGINS.has(e.origin.kind))) {
       await update($, unverified, () => null)
-      edited.clear()
-      failed = null
+      active = false
     }
     return next(e)
   })
@@ -58,7 +63,7 @@ export const register: Register = (on) => {
     const done = await next(e)
     if (e.agentId === undefined && e.reason === 'answer') {
       const files = [...edited].map((p) => shortPath(p, cwd))
-      const due = claimsDone(e.answer) && (files.length > 0 || failed !== null)
+      const due = active && claimsDone(e.answer) && (files.length > 0 || failed !== null)
       await update($, unverified, () => (due ? { files, failed } : null))
     }
     return done

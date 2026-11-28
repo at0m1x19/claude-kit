@@ -27,15 +27,17 @@ const TRIPLE = ['"""', "'''"];
 const SHELLISH = new Set(["sh", "bash", "zsh"]);
 const CONFIGISH = new Set(["yaml", "yml", "toml", "ini", "conf", "cfg"]);
 
+const REGEX_LITERAL = /(^|[=(,;:!&|?{}[\]+\-*%~^<>]|\breturn|\btypeof)\s*\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])+\/[dgimsuvy]*/g;
+
 function withoutStrings(t) {
-  return t.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""');
+  return t.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""').replace(REGEX_LITERAL, "$1/re/");
 }
 
 function unescapedBackticks(t) {
   return (t.replace(/\\./g, "").match(/`/g) ?? []).length;
 }
 
-/** For each line, the text of a whole-line comment, or null for code, strings and tool directives. */
+/** Per line: the whole-line comment's text, or null for code, strings and directives. */
 function lineComments(lines, style, e) {
   const out = [];
   const closesLater = new Array(lines.length).fill(false);
@@ -132,7 +134,7 @@ function lineCounts(text) {
   return counts;
 }
 
-/** Comment-rule violations in what an edit adds; [] when the file type has no comments or all is fine. */
+/** Comment-rule violations in what an edit adds; [] when there are none. */
 export function commentViolations(path, before, after) {
   const e = ext(path);
   const style = HASH.has(e) ? "hash" : SLASH.has(e) ? "slash" : null;

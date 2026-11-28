@@ -93,12 +93,21 @@ async function load($: EngineInterface, asked: string): Promise<BranchDiff> {
   const commits = (await git($, ['log', '--oneline', `${fork}..HEAD`])) ?? ''
   const stat = (await git($, ['diff', '--stat', fork])) ?? ''
   const body = (await git($, ['diff', '--no-color', fork])) ?? ''
+  const untracked = ((await git($, ['ls-files', '--others', '--exclude-standard'])) ?? '').split('\n').filter(Boolean)
+  const added: string[] = []
+  for (const file of untracked.slice(0, 20)) {
+    try {
+      const run = await $.process.run(['git', 'diff', '--no-color', '--no-index', '/dev/null', file], { cwd, timeoutMs: 15000 })
+      added.push(...run.stdout.split('\n'))
+    } catch {}
+  }
   const count = commits.trim() ? commits.trim().split('\n').length : 0
   const lines = [
     ...(count ? ['Commits not pushed:', ...commits.trim().split('\n').map((l) => `  ${l}`), ''] : []),
     ...stat.trimEnd().split('\n'),
     '',
     ...body.split('\n'),
+    ...(untracked.length ? ['', `New files not yet added to git (${untracked.length}):`, ...untracked.map((f) => `  ${f}`), '', ...added] : []),
   ]
-  return { title: `Diff vs ${base} · ${count} commit${count === 1 ? '' : 's'} + uncommitted`, lines, page: 0, base: asked }
+  return { title: `Diff vs ${base} · ${count} commit${count === 1 ? '' : 's'} + uncommitted${untracked.length ? ` + ${untracked.length} new` : ''}`, lines, page: 0, base: asked }
 }

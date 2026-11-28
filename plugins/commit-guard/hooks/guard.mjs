@@ -11,9 +11,11 @@ let lastPrompt = null;
 
 export function register(on) {
   on("prompt.submit", async ($, e, next) => {
-    const fromUser = !e.isMeta && !e.command && (e.origin === undefined || USER_ORIGINS.has(e.origin.kind));
-    if (fromUser) lastPrompt = e.text;
-    else if (e.command || e.turnId === undefined) lastPrompt = "";
+    const fromUser = !e.isMeta && (e.origin === undefined || USER_ORIGINS.has(e.origin.kind));
+    const text = e.command ? `${e.command.name} ${e.command.args}`.trim() : e.text;
+    if (fromUser && e.turnId !== undefined) lastPrompt = [lastPrompt ?? "", text].join("\n");
+    else if (fromUser) lastPrompt = text;
+    else if (e.turnId === undefined) lastPrompt = "";
     return next(e);
   });
 
@@ -69,8 +71,7 @@ async function promptFromTranscript($) {
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i];
     if (row.role !== "user" || (row.toolResults?.length ?? 0) > 0) continue;
-    const words = ownWords(row.text);
-    if (words) return words;
+    return ownWords(row.text);
   }
   return "";
 }
