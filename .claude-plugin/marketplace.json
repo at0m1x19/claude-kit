@@ -49,6 +49,11 @@
       "name": "answer-mark",
       "source": "./plugins/answer-mark",
       "description": "Frames the final answer of each turn so it stands out from the narration between tool calls; /answer jumps back to its start."
+    },
+    {
+      "name": "agent-progress",
+      "source": "./plugins/agent-progress",
+      "description": "An animated row per running subagent above the prompt: what it is doing, for how long, how many tool calls and tokens, and its latest action."
     }
   ]
 }

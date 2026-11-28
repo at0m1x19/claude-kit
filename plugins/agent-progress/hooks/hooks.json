@@ -1,0 +1,4 @@
+{
+  "description": "agent-progress: animated subagent rows above the prompt",
+  "modules": ["./progress.tsx"]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "agent-progress",
+  "version": "0.1.0",
+  "description": "An animated row per running subagent above the prompt: what it is doing, for how long, how many tool calls and tokens, and its latest action.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "agents", "progress"],
+  "types": "./types/index.d.ts"
+}

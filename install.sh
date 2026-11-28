@@ -12,7 +12,7 @@ CLAUDE_DIR="$HOME/.claude"
 SETTINGS="$CLAUDE_DIR/settings.json"
 CONFIG="$CLAUDE_DIR/claude-kit.json"
 MARKETPLACE="gr-kit"
-PLUGINS="prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark"
+PLUGINS="prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress"
 MIN_VERSION="2.1.287"
 
 DO_STATUS=1; DO_GUARD=1

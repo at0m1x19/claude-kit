@@ -11,7 +11,8 @@ A personal kit for Claude Code:
 - **done-notify**: a notification when a long turn finishes or Claude asks you something;
 - **ticket-context**: the ticket named in the branch (`QA-123`, `#123`) is handed to Claude from Jira, Linear or GitHub;
 - **auto-format**: ruff or prettier after each edit, and the comment rules: no comment blocks, history or banners;
-- **answer-mark**: the final answer of each turn is framed and titled, so it stands out from the narration between tool calls.
+- **answer-mark**: the final answer of each turn is framed and titled, so it stands out from the narration between tool calls;
+- **agent-progress**: an animated row per running subagent above the prompt.
 
 Tested on Claude Code 2.1.332. The mods need version 2.1.287 or newer (`claude update`).
 
@@ -157,6 +158,16 @@ When a turn ends, its final answer gets a rounded frame with an **Answer** title
 
 It only changes what is drawn: Claude reads nothing extra and the transcript is unchanged.
 
+## What agent-progress does
+
+While subagents run, each gets a row above the prompt, with a spinner:
+
+```
+⠹ Review claude-kit repo · general-purpose · 2m14s · 37 tools · 12.3k tok · Read rules.mjs
+```
+
+The task, the agent type, how long it has run, its tool calls and tokens so far, and its latest action. A finished agent shows `✔` (or `✘` if it failed) for a few seconds, then its row goes. When there are more agents than rows, the rest are counted (`+2 more agents`). Nothing is added to Claude's context.
+
 ## Status line
 
 ```
@@ -180,7 +191,7 @@ echo '{}' | ./statusline/statusline.sh          # status line on empty input
 ## Uninstall
 
 ```bash
-for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark; do
+for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress; do
   claude plugin uninstall "$p@gr-kit"
 done
 claude plugin marketplace remove gr-kit
