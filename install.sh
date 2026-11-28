@@ -57,36 +57,48 @@ fi
 
 # ---- status line ------------------------------------------------------------
 if [ $DO_STATUS -eq 1 ]; then
-  chmod +x "$KIT_DIR/statusline/statusline.sh"
-  ln -sf "$KIT_DIR/statusline/statusline.sh" "$CLAUDE_DIR/statusline.sh"
-  [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
+  STAMP=$(date +%Y%m%d-%H%M%S)
+  SCRIPT="$KIT_DIR/statusline/statusline.sh"
+  LINK="$CLAUDE_DIR/statusline.sh"
+  chmod +x "$SCRIPT"
+  if [ "$(readlink "$LINK" 2>/dev/null || true)" != "$SCRIPT" ]; then
+    if [ -e "$LINK" ] || [ -L "$LINK" ]; then
+      mv "$LINK" "$LINK.bak.$STAMP"
+      warn "moved your existing $LINK to $LINK.bak.$STAMP"
+    fi
+    ln -s "$SCRIPT" "$LINK"
+  fi
+  [ -e "$SETTINGS" ] || echo '{}' > "$SETTINGS"
   jq empty "$SETTINGS" 2>/dev/null || die "$SETTINGS is not valid JSON; fix it and run again"
   CURRENT=$(jq -r '.statusLine.command // ""' "$SETTINGS")
   # shellcheck disable=SC2088  # compares the literal string stored in settings.json
   if [ "$CURRENT" != "~/.claude/statusline.sh" ]; then
-    BACKUP="$SETTINGS.bak.$(date +%Y%m%d-%H%M%S)"
+    BACKUP="$SETTINGS.bak.$STAMP"
     cp "$SETTINGS" "$BACKUP"
-    [ -n "$CURRENT" ] && warn "replacing existing statusLine ($CURRENT); backup: $BACKUP"
+    if [ -n "$CURRENT" ]; then warn "replacing existing statusLine ($CURRENT); backup: $BACKUP"; fi
     TMP=$(mktemp)
     jq '.statusLine = {"type": "command", "command": "~/.claude/statusline.sh", "padding": 0, "refreshInterval": 30}' \
-      "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
+      "$SETTINGS" > "$TMP"
+    # cat, not mv: a symlinked settings.json must stay a symlink
+    cat "$TMP" > "$SETTINGS"
+    rm -f "$TMP"
   fi
   ok "status line: ~/.claude/statusline.sh → $KIT_DIR/statusline/statusline.sh"
 fi
 
 # ---- mods -----------------------------------------------------------
 if [ $DO_GUARD -eq 1 ]; then
-  if claude plugin marketplace list 2>/dev/null | grep -q "$MARKETPLACE"; then
+  if claude plugin marketplace list --json 2>/dev/null | jq -e --arg m "$MARKETPLACE" 'any(.[]; .name == $m)' >/dev/null; then
     say "updating marketplace $MARKETPLACE"
     claude plugin marketplace update "$MARKETPLACE" >/dev/null
   else
     say "adding marketplace $MARKETPLACE from $KIT_DIR"
     claude plugin marketplace add "$KIT_DIR" >/dev/null
   fi
-  INSTALLED=$(claude plugin list 2>/dev/null || true)
+  INSTALLED=$(claude plugin list --json 2>/dev/null || echo '[]')
   for name in $PLUGINS; do
     id="$name@$MARKETPLACE"
-    if printf '%s' "$INSTALLED" | grep -q "$id"; then
+    if printf '%s' "$INSTALLED" | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null 2>&1; then
       say "updating $id"
       claude plugin update "$id" >/dev/null || warn "update failed; try: claude plugin update $id"
     else

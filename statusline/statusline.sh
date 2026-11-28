@@ -8,7 +8,6 @@
 # Optional config: ~/.claude/claude-kit.json ("prodAwsProfiles": [...]) to paint a
 # prod AWS profile red.
 
-export LC_NUMERIC=C  # printf %.2f must not depend on a pt_PT/ru_RU decimal comma
 input=$(cat)
 CONFIG="${CLAUDE_KIT_CONFIG:-$HOME/.claude/claude-kit.json}"
 
@@ -34,7 +33,9 @@ $(printf '%s' "$input" | jq -r '[
   (.context_window.used_percentage // 0 | floor | tostring),
   (.cost.total_cost_usd // 0 | tostring),
   (.rate_limits.five_hour.used_percentage // "" | if . == "" then "" else (floor|tostring) end),
-  (.rate_limits.five_hour.resets_at // "" | tostring),
+  (.rate_limits.five_hour.resets_at // "" | if type == "number" then (floor | tostring)
+    elif . == "" or test("^[0-9]+$") then .
+    else (sub("\\.[0-9]+"; "") | sub("(\\+00:?00)$"; "Z") | try (fromdateiso8601 | tostring) catch "") end),
   (.rate_limits.seven_day.used_percentage // "" | if . == "" then "" else (floor|tostring) end),
   (.rate_limits.spend_limit.used_percentage // "" | if . == "" then "" else (floor|tostring) end),
   (.rate_limits.spend_limit.used_usd // "" | if . == "" then "" else (floor|tostring) end),
@@ -69,7 +70,15 @@ BRANCH=""
 if [ -n "$DIR" ] && git -C "$DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   BRANCH=$(git -C "$DIR" branch --show-current 2>/dev/null)
   [ -z "$BRANCH" ] && BRANCH="@$(git -C "$DIR" rev-parse --short HEAD 2>/dev/null)"
-  DIRTY=$(git -C "$DIR" status --porcelain 2>/dev/null | head -n 500 | wc -l | tr -d ' ')
+  DIRTY_CACHE="${TMPDIR:-/tmp}/claude-kit-dirty-$(printf '%s' "$DIR" | cksum | cut -d' ' -f1)"
+  NOW=$(date +%s)
+  TS=0; DIRTY=""
+  read -r TS DIRTY 2>/dev/null < "$DIRTY_CACHE"
+  case "$TS" in ''|*[!0-9]*) TS=0 ;; esac
+  if [ $((NOW - TS)) -ge 15 ] || [ -z "$DIRTY" ]; then
+    DIRTY=$(git --no-optional-locks -C "$DIR" status --porcelain 2>/dev/null | head -n 500 | wc -l | tr -d ' ')
+    printf '%s %s\n' "$NOW" "$DIRTY" 2>/dev/null > "$DIRTY_CACHE"
+  fi
 fi
 [ -z "$BRANCH" ] && BRANCH="$WTBRANCH"
 
@@ -120,7 +129,7 @@ L2="${MODEL}"
 CC=$(pct_color "$CTX")
 L2="$L2 ${DIM}│${R} ${CC}$(bar "$CTX") ${CTX}%${R}"
 
-COST_FMT=$(printf '$%.2f' "${COST:-0}" 2>/dev/null || printf '$%s' "$COST")
+COST_FMT=$(export LC_ALL=C; printf '$%.2f' "${COST:-0}" 2>/dev/null) || COST_FMT="\$$COST"
 L2="$L2 ${DIM}│${R} ${COST_FMT}"
 
 if [ -n "$SPCT" ]; then
@@ -137,7 +146,7 @@ elif [ -n "$H5" ] || [ -n "$D7" ]; then
   SEG=""
   if [ -n "$H5" ]; then
     SEG="$(pct_color "$H5")5h ${H5}%${R}"
-    if [ -n "$H5RESET" ]; then
+    if [ -n "$H5RESET" ] && [ -z "${H5RESET//[0-9]/}" ]; then
       NOW=$(date +%s); LEFT=$(( (H5RESET - NOW) / 60 ))
       if [ "$LEFT" -gt 0 ] 2>/dev/null; then
         SEG="$SEG ${DIM}($((LEFT / 60))h$(printf '%02d' $((LEFT % 60))))${R}"
