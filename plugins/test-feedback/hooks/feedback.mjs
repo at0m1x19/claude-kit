@@ -17,7 +17,7 @@ export function register(on) {
     await $.fs.write(logPath, output);
     const short = condense(output, logPath);
     if (short === null) return ran;
-    const exit = ran.isError ? /^Exit code \d+/.exec(output)?.[0] ?? "Exit code non-zero" : null;
+    const exit = ran.isError ? /^Exit code \d+/.exec(output)?.[0] ?? "Exit code 1" : null;
     const stdout = exit ? `${exit}\n${short}` : short;
     const base = ran.isError ? { interrupted: false } : ran.result;
     return { result: { ...base, stdout, stderr: "" }, context: ran.context };

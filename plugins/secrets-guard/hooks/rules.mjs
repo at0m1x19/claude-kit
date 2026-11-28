@@ -9,19 +9,15 @@ const SECRET_NAMES = new Set([
 const SSH_PUBLIC = new Set(["known_hosts", "known_hosts.old", "config", "authorized_keys"]);
 const HOME_SECRETS = [/\/\.aws\/credentials$/, /\/\.config\/gh\/hosts\.yml$/, /\/\.docker\/config\.json$/, /\/\.kube\/config$/,
   /\/\.config\/gcloud\/.*\.json$/];
-const GLOB_SAMPLES = [".env", ".env.local", ".envrc", "id_rsa", "id_ed25519", "credentials", "credentials.json", "server.key",
-  "private.pem", "terraform.tfvars", "secrets.yaml", ".netrc", ".pgpass", "config", "hosts.yml", "config.json", "service-account.json"];
+const SECRET_STEM = /^(\.env|\.envrc|id_(rsa|dsa|ecdsa|ed25519)|credentials|secrets?(\.|$)|\.netrc|\.pgpass|service[-_]?account|client_secret|\.vault-token)/i;
+const SECRET_KEY_EXT = /\.(pem|key|p12|pfx|jks|keystore|tfvars|tfstate)$/i;
+const SECRET_DIR = /(^|\/)\.(ssh|aws|kube|gnupg)\/$/;
 const PUBLIC_PEM = /(cert|^ca[._-]|^ca$|chain|bundle|crt|pub)/i;
 
 function expandBraces(p) {
   const m = /\{([^{}]*,[^{}]*)\}/.exec(p);
   if (!m) return [p];
   return m[1].split(",").flatMap((alt) => expandBraces(p.slice(0, m.index) + alt + p.slice(m.index + m[0].length)));
-}
-
-function globRegex(glob) {
-  const body = glob.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
-  return new RegExp(`^${body}$`, "i");
 }
 
 function plainSecretPath(p, home) {
@@ -48,9 +44,12 @@ export function isSecretPath(path, home = "") {
     if (!/[*?[]/.test(one)) return plainSecretPath(one, home);
     const cut = one.lastIndexOf("/");
     const dir = cut === -1 ? "" : one.slice(0, cut + 1);
-    const pattern = globRegex(one.slice(cut + 1));
-    if (/[*?[]/.test(dir)) return /\.ssh|\.aws|\.kube|\.gnupg/.test(dir);
-    return GLOB_SAMPLES.some((name) => pattern.test(name) && plainSecretPath(dir + name, home));
+    const base = one.slice(cut + 1);
+    if (/[*?[]/.test(dir)) return /\.(ssh|aws|kube|gnupg)\//.test(dir);
+    if (SECRET_DIR.test(dir)) return !base.endsWith(".pub") && !SSH_PUBLIC.has(base);
+    const literal = base.replace(/\[[^\]]*\]|[*?]/g, "");
+    if (literal.length < 2) return false;
+    return SECRET_STEM.test(literal) || (SECRET_KEY_EXT.test(literal) && !PUBLIC_PEM.test(literal));
   });
 }
 
@@ -132,7 +131,8 @@ function printsCredential(seg) {
   if (seg.cmd === "doppler" && a === "secrets") return "doppler secrets";
   if ((seg.cmd === "terraform" || seg.cmd === "tofu") && a === "output" && seg.args.some((x) => /^-(json|raw)/.test(x))) return "terraform output";
   if ((seg.cmd === "terraform" || seg.cmd === "tofu") && a === "state" && b === "pull") return "terraform state pull";
-  if ((seg.cmd === "docker" && a === "compose" && b === "config") || (seg.cmd === "docker-compose" && a === "config")) return "docker compose config";
+  const listsOnly = seg.args.some((x) => /^(--services|--volumes|--profiles|--images|--networks|--hash|-q|--quiet)$/.test(x));
+  if (((seg.cmd === "docker" && a === "compose" && b === "config") || (seg.cmd === "docker-compose" && a === "config")) && !listsOnly) return "docker compose config";
   if ((seg.cmd === "docker" || seg.cmd === "podman") && a === "exec" && seg.args.slice(1).some((x) => x === "env" || x === "printenv")) return "container environment";
   return null;
 }
@@ -184,6 +184,7 @@ export function bashExposure(command, home = "") {
     if (isEnvDump(seg)) found.push(`${[seg.cmd, ...seg.args].join(" ")} (prints every environment variable)`);
     const printed = printsCredential(seg);
     if (printed) found.push(printed);
+    for (const f of seg.inputs ?? []) if (isSecretPath(at(f), home)) found.push(f);
     if (HTTP_CLIENTS.has(seg.cmd)) {
       for (const f of httpRequest(seg).files) if (isSecretPath(at(f), home)) found.push(f);
     }

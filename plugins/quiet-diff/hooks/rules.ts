@@ -17,7 +17,7 @@ export function counts(output: unknown): { file: string; added: number; removed:
     }
   }
   const created = o.type === 'create'
-  if (created && added === 0) added = String(o.content ?? '').split('\n').length
+  if (created && added === 0) added = String(o.content ?? '').replace(/\n$/, '').split('\n').length
   return { file: o.filePath, added, removed, created }
 }
 

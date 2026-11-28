@@ -4,14 +4,23 @@ export const FAIL_LIMIT = 3;
 export function normalize(command) {
   return String(command ?? "")
     .replace(/\s*2>&1/g, "")
-    .replace(/\s*\|\s*(tail|head)(\s+-n)?\s*-?\d*\s*$/g, "")
+    .replace(/(\s*\|\s*(tail|head)(\s+-n)?\s*-?\d*)+\s*$/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
 
+const FAILED_OUTPUT = /\b[1-9]\d* (failed|errors?)\b|^FAILED\b|^FAIL\b|^ERROR\b|\b[1-9]\d* failing\b/m;
+const EXPECTED_NONZERO = /^(grep|egrep|fgrep|rg|ag|diff|cmp|test|\[|\[\[|curl|wget|ping|nc|pgrep|pkill|which|command|type|sleep|until|while|git\s+(diff|grep|ls-files|rev-parse|show-ref|merge-base))\b/;
+
 export function failed(ran) {
   if (ran.isError) return true;
-  return /^Exit code [1-9]/.test(String(ran.result?.stdout ?? ""));
+  const text = `${String(ran.result?.stdout ?? "")}\n${String(ran.result?.stderr ?? "")}`;
+  return /^Exit code (?!0\b)/.test(text) || FAILED_OUTPUT.test(text);
+}
+
+/** Commands whose non-zero exit is an answer rather than a failure: searches, diffs, health polls. */
+export function expectedToFail(command) {
+  return EXPECTED_NONZERO.test(normalize(command));
 }
 
 export function retryNote(command, times) {

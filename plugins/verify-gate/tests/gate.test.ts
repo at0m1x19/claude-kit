@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { expect, test } from 'claude-code/testing'
-import { bandText, claimsDone, isTestCommand } from '../hooks/rules'
+import { bandText, claimsDone, failedRun, isTestCommand } from '../hooks/rules'
 
 test('rules', async () => {
   expect(claimsDone('Fixed: the login test passes now.')).toBe(true)
@@ -54,4 +54,11 @@ test('a failed test run before "done" shows the button too', async ($, on) => {
   const b = await band($)
   expect(await b.find({ type: 'Button', key: 'verify' })).toBeDefined()
   await b.unmount()
+})
+
+test('third review: piped failures, honest wording', async () => {
+  expect(failedRun({ result: { stdout: '=== 2 failed, 10 passed in 3.1s ===', stderr: '' } })).toBe(true)
+  expect(failedRun({ result: { stdout: 'Exit code 1\n...', stderr: '' } })).toBe(true)
+  expect(failedRun({ result: { stdout: '12 passed in 2.0s', stderr: '' } })).toBe(false)
+  for (const t of ['It is still not working.', 'The fix is ready to implement.', 'Готовы ли вы продолжить?', 'Пока не работает.']) expect(`${t} ${claimsDone(t)}`).toBe(`${t} false`)
 })

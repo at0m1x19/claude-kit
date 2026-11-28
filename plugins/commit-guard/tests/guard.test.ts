@@ -95,3 +95,20 @@ test("a Cyrillic path does not block a clean English commit", async ($, on) => {
   const out = await $.tool.call({ tool: "Bash", command: "cd ~/Документы/app && git commit -m 'Fix login'" });
   expect(out).toEqual({ result: "ran" });
 });
+
+test("a commit picked in Claude's question form counts as approval for the turn", async ($, on) => {
+  const ran: string[] = [];
+  on("ui.toast", () => ({ value: undefined }));
+  on("fs.read", () => ({ value: "" }));
+  on("session.messages", () => ({ value: [] }));
+  on("prompt.submit", ($, e) => ({ text: e.text }));
+  on("tool.call", ($, e) => {
+    if (e.tool === "AskUserQuestion") return { result: { questions: e.questions, answers: { "Commit the fix?": "Commit and push" } } };
+    ran.push(e.command);
+    return { result: "ran" };
+  });
+  await $.prompt.submit({ text: "fix the login test", origin: { kind: "composer" } });
+  expect((await $.tool.call({ tool: "Bash", command: "git commit -m x" })).deny).toContain("commit approval");
+  await $.tool.call({ tool: "AskUserQuestion", questions: [{ question: "Commit the fix?", header: "Commit", options: [{ label: "Commit and push", description: "" }, { label: "Not yet", description: "" }], multiSelect: false }] });
+  expect(await $.tool.call({ tool: "Bash", command: "git commit -m x && git push" })).toEqual({ result: "ran" });
+});

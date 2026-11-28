@@ -1,32 +1,95 @@
 // Shell parsing shared by prod-guard, commit-guard and secrets-guard; keep the three copies identical.
 
 const MAX_DEPTH = 4;
-const OPENER = /(?<![<\w])<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
-
-/** Openers become `<<heredocN`; bodies[N] holds that heredoc's text. */
+/** Openers outside quotes and arithmetic become `<<heredocN`, bodies[N] holding the text; no terminator, no heredoc. */
 export function extractHeredocs(command) {
-  const lines = String(command ?? "").split("\n");
-  const out = [];
+  const s = String(command ?? "");
   const bodies = [];
+  const openers = [];
+  let out = "";
+  let quote = null;
+  let arith = 0;
+  let pending = [];
   let i = 0;
-  while (i < lines.length) {
-    const tags = [];
-    out.push(lines[i].replace(OPENER, (m, dash, q, tag) => {
-      tags.push({ tag, dash });
-      return `<<heredoc${bodies.length + tags.length - 1}`;
-    }));
-    i += 1;
-    for (const t of tags) {
-      const body = [];
-      while (i < lines.length && lines[i].trim() !== t.tag) {
-        body.push(lines[i]);
-        i += 1;
-      }
-      i += 1;
-      bodies.push(body.join("\n"));
+  const settle = () => {
+    let pos = i + 1;
+    for (const p of pending) {
+      const rest = s.slice(pos).split("\n");
+      const end = rest.findIndex((line) => line.trim() === p.tag);
+      if (end === -1) continue;
+      p.index = bodies.length;
+      bodies.push(rest.slice(0, end).join("\n"));
+      pos += rest.slice(0, end + 1).join("\n").length + 1;
     }
+    pending = [];
+    out += "\n";
+    i = pos;
+  };
+  while (i < s.length) {
+    const c = s[i];
+    if (quote) {
+      if (c === "\\" && quote !== "'" && i + 1 < s.length) {
+        out += c + s[i + 1];
+        i += 2;
+        continue;
+      }
+      if (c === (quote === "$'" ? "'" : quote)) quote = null;
+      out += c;
+      i += 1;
+      continue;
+    }
+    if (c === "\\" && i + 1 < s.length) {
+      out += c + s[i + 1];
+      i += 2;
+      continue;
+    }
+    if (s.startsWith("$((", i)) {
+      arith += 1;
+      out += "$((";
+      i += 3;
+      continue;
+    }
+    if (arith > 0) {
+      if (s.startsWith("))", i)) arith -= 1;
+      out += c;
+      i += 1;
+      continue;
+    }
+    if (c === "$" && s[i + 1] === "'") {
+      quote = "$'";
+      out += "$'";
+      i += 2;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      out += c;
+      i += 1;
+      continue;
+    }
+    if (c === "<" && s[i + 1] === "<" && s[i + 2] !== "<" && s[i - 1] !== "<") {
+      const m = /^<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/.exec(s.slice(i));
+      if (m) {
+        const p = { tag: m[3], text: m[0], index: -1 };
+        pending.push(p);
+        openers.push(p);
+        out += `\u0000${openers.length - 1}\u0000`;
+        i += m[0].length;
+        continue;
+      }
+    }
+    if (c === "\n" && pending.length > 0) {
+      settle();
+      continue;
+    }
+    out += c;
+    i += 1;
   }
-  return { flat: out.join("\n"), bodies };
+  const flat = out.replace(/\u0000(\d+)\u0000/g, (m, k) => {
+    const p = openers[Number(k)];
+    return p.index === -1 ? p.text : `<<heredoc${p.index}`;
+  });
+  return { flat, bodies };
 }
 
 /** The command without heredoc bodies, so their text is not read as commands. */
@@ -242,16 +305,35 @@ export function parseSegment(segment) {
   while (/\)$/.test(text) && (text.match(/\)/g) ?? []).length > (text.match(/\(/g) ?? []).length) text = text.slice(0, -1).trimEnd();
   const words = tokenize(text);
   const env = {};
+  const inputs = [];
   let changed = true;
   while (changed && words.length > 0) {
     changed = false;
     const assign = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(words[0]);
-    if (assign) {
+    if (/^[0-9]*(>>?|<|&>)$/.test(words[0]) && words.length > 1) {
+      words.splice(0, 2);
+      changed = true;
+    } else if (/^[0-9]*(>>?|<|&>)\S/.test(words[0])) {
+      words.shift();
+      changed = true;
+    } else if (/^[({]/.test(words[0]) && words[0].length > 1) {
+      words[0] = words[0].replace(/^[({]+/, "");
+      const last = words.length - 1;
+      words[last] = words[last].replace(/[)}]+$/, "");
+      if (words[last] === "") words.pop();
+      changed = true;
+    } else if (assign) {
       env[assign[1]] = assign[2];
       words.shift();
       changed = true;
     } else {
       const kept = [...words];
+      if (words[0] === "xargs") {
+        const a = words.findIndex((w, k) => k > 0 && (w === "-a" || w === "--arg-file"));
+        if (a !== -1 && words[a + 1]) inputs.push(words[a + 1]);
+        const attached = words.find((w) => /^(-a\S|--arg-file=)/.test(w));
+        if (attached) inputs.push(attached.replace(/^(-a|--arg-file=)/, ""));
+      }
       if (dropWrapper(words)) {
         if (words.every((w, k) => /^[0-9]*[<>&]/.test(w) || /^[0-9]*[<>]+&?$/.test(words[k - 1] ?? ""))) {
           words.splice(0, words.length, ...kept);
@@ -261,12 +343,12 @@ export function parseSegment(segment) {
       }
     }
   }
-  if (["esac", "fi", "done"].includes(words[0])) return { cmd: "", args: words.slice(1), env, text };
+  if (["esac", "fi", "done"].includes(words[0])) return { cmd: "", args: words.slice(1), env, text, inputs };
   if (words.length === 0) {
-    return Object.keys(env).length > 0 ? { cmd: "", args: [], env, text } : null;
+    return Object.keys(env).length > 0 || inputs.length > 0 ? { cmd: "", args: [], env, text, inputs } : null;
   }
   const cmd = words[0].split("/").pop();
-  return { cmd, args: words.slice(1), env, text };
+  return { cmd, args: words.slice(1), env, text, inputs };
 }
 
 /** Git's subcommand and its arguments, past global options such as -C, -c, --git-dir. */
@@ -289,9 +371,16 @@ function shellReadsStdin(seg) {
     || /^[0-9]*[<>]/.test(a) || /^[0-9]*[<>]+$/.test(args[i - 1] ?? ""));
 }
 
+function unescape(text) {
+  return text.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
+}
+
 function piped(prev, bodies) {
-  if (prev.cmd === "echo") return [prev.args.filter((a) => !/^-[neE]+$/.test(a)).join(" ")];
-  if (prev.cmd === "printf") return [prev.args.join(" ")];
+  if (prev.cmd === "echo") return [unescape(prev.args.filter((a) => !/^-[neE]+$/.test(a)).join(" "))];
+  if (prev.cmd === "printf") {
+    const [format = "", ...rest] = prev.args;
+    return [unescape(/%[sb]/.test(format) ? rest.join("\n") : format)];
+  }
   const doc = prev.args.map((a) => /^<<heredoc(\d+)$/.exec(a)).find(Boolean);
   if (doc) return [bodies[Number(doc[1])] ?? ""];
   const hs = prev.args.indexOf("<<<");
@@ -304,7 +393,10 @@ function nested(seg, bodies) {
   if (/\s/.test(seg.cmd)) return [[seg.cmd, ...seg.args].join(" ")];
   if (SHELLS.has(seg.cmd)) {
     const c = seg.args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
-    if (c !== -1) return seg.args[c + 1] !== undefined ? [seg.args[c + 1]] : [];
+    if (c !== -1) {
+      const script = seg.args.slice(c + 1).find((a) => a !== "--");
+      return script !== undefined ? [script] : [];
+    }
     if (!shellReadsStdin(seg)) return [];
     const out = [];
     for (const a of seg.args) {

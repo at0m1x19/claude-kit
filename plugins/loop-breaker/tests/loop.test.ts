@@ -35,3 +35,16 @@ test("undoing an earlier edit is pointed out", async ($, on) => {
   const back = await $.tool.call({ tool: "Edit", file_path: "/r/a.py", old_string: "x = 2", new_string: "x = 1" });
   expect(back.context?.[0]).toContain("undoes an earlier edit");
 });
+
+test("third review: edits between runs reset the count; searches and debug-line removal are not loops", async ($, on) => {
+  setup(on);
+  for (let i = 0; i < 3; i += 1) {
+    const out = await $.tool.call({ tool: "Bash", command: "pytest tests/x.py" });
+    expect(out.context).toBeUndefined();
+    await $.tool.call({ tool: "Edit", file_path: `/r/a${i}.py`, old_string: "a", new_string: "b" });
+  }
+  for (let i = 0; i < 3; i += 1) expect((await $.tool.call({ tool: "Bash", command: "grep -rn foo src" })).context).toBeUndefined();
+  await $.tool.call({ tool: "Edit", file_path: "/r/d.py", old_string: "x = 1", new_string: "x = 1\nprint(x)" });
+  const cleanup = await $.tool.call({ tool: "Edit", file_path: "/r/d.py", old_string: "x = 1\nprint(x)", new_string: "x = 1" });
+  expect(cleanup.context).toBeUndefined();
+});

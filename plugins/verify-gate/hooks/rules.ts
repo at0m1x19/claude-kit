@@ -36,16 +36,21 @@ export function isCode(path: string): boolean {
   return CODE.test(String(path ?? ''))
 }
 
-const DONE = /\b(done|fixed|works|working|passes|passing|green|resolved|completed?|ready|implemented)\b|готов|исправ|работает|проход|зел[её]н|сделал|сделано|починил|реализовал/i
+const DONE = /\b(done|fixed|(it |now |all )?(works|passes|passing)|tests? pass|green|resolved|completed|implemented)\b|готово|исправил[аи]?|исправлено|теперь работает|тесты проходят|тесты зел[её]ные|сделано|сделал[аи]?|починил[аи]?|реализовал[аи]?/i
+const NOT_DONE = /\b(not|n't|still|yet|ready to|will|would|can|could|should|let me|if)\b[^.!?\n]{0,25}\b(done|fixed|works?|pass(es|ing)?|resolved|completed|implemented)\b|\bnot yet\b|(не|ещё не|пока не)\s+(готово|работает|проход|исправ|сделан)|готовы ли|если/i
 
 export function claimsDone(answer: string): boolean {
-  return DONE.test(String(answer ?? ''))
+  const text = String(answer ?? '')
+  return DONE.test(text) && !NOT_DONE.test(text)
 }
 
-export function failedRun(result: { isError?: boolean; result?: unknown }): boolean {
+const FAILED_OUTPUT = /\b[1-9]\d* (failed|errors?)\b|^FAILED\b|^FAIL\b|^ERROR\b|Tests?:.*\b[1-9]\d* failed|\b[1-9]\d* failing\b/m
+
+export function failedRun(result: { isError?: boolean; result?: unknown; text?: string }): boolean {
   if (result.isError) return true
-  const out = result.result as { stdout?: unknown } | undefined
-  return /^Exit code [1-9]/.test(String(out?.stdout ?? ''))
+  const out = result.result as { stdout?: unknown; stderr?: unknown } | undefined
+  const text = `${String(out?.stdout ?? '')}\n${String(out?.stderr ?? '')}`
+  return /^Exit code (?!0\b)/.test(text) || FAILED_OUTPUT.test(text)
 }
 
 export function shortPath(path: string, cwd: string): string {

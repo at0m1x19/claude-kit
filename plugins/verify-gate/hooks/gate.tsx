@@ -12,6 +12,15 @@ let cwd = ''
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     cwd = await $.session.cwd()
+    edited.clear()
+    failed = null
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    edited.clear()
+    failed = null
+    await update($, unverified, () => null)
     return next(e)
   })
 
@@ -37,7 +46,11 @@ export const register: Register = (on) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (e.origin === undefined || e.origin.kind === 'composer') await update($, unverified, () => null)
+    if (!e.isMeta && !e.command && (e.origin === undefined || e.origin.kind === 'composer')) {
+      await update($, unverified, () => null)
+      edited.clear()
+      failed = null
+    }
     return next(e)
   })
 
@@ -53,7 +66,7 @@ export const register: Register = (on) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const u = await read($, unverified)
-    if (!u || e.props.hasSurvey) return next(e)
+    if (!u || e.props.hasSurvey || e.props.isWorking) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
     return (
       <Box>

@@ -1,7 +1,7 @@
-import { extractHeredocs, gitSubcommand, HTTP_CLIENTS, httpRequest, segments } from "./shell.mjs";
+import { extractHeredocs, gitSubcommand, HTTP_CLIENTS, httpRequest, segments, splitParts } from "./shell.mjs";
 
 const COMMIT_SUBS = new Set(["commit", "commit-tree", "merge", "rebase", "reset", "cherry-pick", "revert", "am", "tag", "filter-branch",
-  "filter-repo", "replace", "pull", "update-ref"]);
+  "filter-repo", "replace", "update-ref"]);
 const ABORT_ONLY = new Set(["--abort", "--quit", "--skip"]);
 const TAG_LISTING = /^(-l|--list|-n\d*|--contains|--no-contains|--merged|--no-merged|--points-at|--sort(=.*)?|--format(=.*)?|-v|--verify|--column|--no-column|-i|--ignore-case)$/;
 const GH_PUBLISH = {
@@ -19,13 +19,14 @@ const GH_PUBLISH = {
 const FORGE_API = /(api\.github\.com|github\.com\/api|gitlab\.[^/\s]*\/api|\/api\/v4\/projects)/i;
 
 function looksLikeRef(a) {
-  return /^(HEAD|@|ORIG_HEAD|FETCH_HEAD|MERGE_HEAD)([~^]\d*|@\{[^}]*\})*$/.test(a) || /^[0-9a-f]{6,40}$/.test(a)
-    || /^[\w-]+\/[\w./-]+$/.test(a) && !/\.\w+$/.test(a) || /^[\w-]+$/.test(a) && !a.includes(".");
+  return /^(HEAD|@)([~^]\d*|@\{[^}]*\})+$/.test(a) || /^(ORIG_HEAD|FETCH_HEAD|MERGE_HEAD)$/.test(a)
+    || (/^[0-9a-f]{6,40}$/.test(a) && /\d/.test(a)) || /^(origin|upstream)\/[\w./-]+$/.test(a) || /^(main|master|develop|trunk)$/.test(a);
 }
 
 function gitAction(args) {
   const { sub, rest } = gitSubcommand(args);
   if (sub === "push") return rest.some((a) => a === "--dry-run" || a === "-n") ? null : "push";
+  if (sub === "pull") return rest.some((a) => /^(--rebase(=.*)?|-r|--no-ff)$/.test(a)) ? "commit" : null;
   if (sub === "branch" && rest.some((a) => /^-[a-zA-Z]*[fMC]/.test(a) || a === "--force")) return "commit";
   if ((sub === "checkout" && rest.includes("-B")) || (sub === "switch" && rest.some((a) => /^-[a-zA-Z]*C/.test(a) || a === "--force-create"))) return "commit";
   if (!COMMIT_SUBS.has(sub)) return null;
@@ -34,9 +35,9 @@ function gitAction(args) {
   if (sub === "tag" && rest.every((a) => TAG_LISTING.test(a) || !a.startsWith("-") && rest.some((f) => TAG_LISTING.test(f)))) return null;
   if (sub === "replace" && (rest.length === 0 || rest.some((a) => a === "-l" || a === "--list"))) return null;
   if (sub === "reset") {
-    const dd = rest.indexOf("--");
-    const refs = (dd === -1 ? rest : rest.slice(0, dd)).filter((a) => !a.startsWith("-"));
-    const movesHead = rest.some((a) => /^--(soft|hard|mixed|merge|keep)$/.test(a)) || (refs.length === 1 && looksLikeRef(refs[0]));
+    const positional = rest.filter((a) => !a.startsWith("-"));
+    const movesHead = rest.some((a) => /^--(soft|hard|mixed|merge|keep)$/.test(a))
+      || (!rest.includes("--") && positional.length === 1 && looksLikeRef(positional[0]));
     if (!movesHead) return null;
   }
   return "commit";
@@ -79,15 +80,15 @@ const VERBS = {
   publish: new RegExp(`(?<![${L}-])(post|publish|send it|(create|open|make|raise|file)\\s+(a\\s+|the\\s+)?(pr|pull request|issue))(?![${L}-])(?!\\s+(request|requests|processing|mortem|body|data|method|handler|endpoint|step|job|script|hook|template|description|title|checklist)s?\\b)`, "gi"),
 };
 const RU = {
-  commit: /(?<![а-яё])(закоммит(ь|ьте|им)|коммит(ь|ьте|ни|ните)|зафиксируй(те)?(?=\s*$|\s+(изменения|правки|это|всё|все|результат|работу))|(с|)делай(те)?\s+коммит|(давай(те)?|можешь|можете|сможешь)\s+(за)?коммит\S*)(?![а-яё])/gi,
-  push: /(?<![а-яё])(запуш(ь|ьте|им|ни|и|ите)?|пуш(ь|ьте|ни|ните)?|(давай(те)?|можешь|можете|сможешь)\s+(за)?пуш\S*)(?![а-яё])/gi,
+  commit: /(?<![а-яё])(закоммит(ь|ьте|им)|коммит(ь|ьте|ни|ните)|зафиксируй(те)?(?=[\s.!]*$|\s+(изменения|правки|это|всё|все|результат|работу))|(с|)делай(те)?\s+коммит|(давай(те)?|можешь|можете|сможешь)\s+(за)?коммит\S*)(?![а-яё])/gi,
+  push: /(?<![а-яё])(запуш(ь|ьте|им|ни|и|ите)?|пуш(ь|ьте|ни|ните)?|(давай(те)?|можешь|можете|сможешь)\s+(за)?пуш\S*)(?![а-яё-])/gi,
   publish: /(?<![а-яё])(запости(те)?|опубликуй(те)?|публикуй(те)?|отправь(те)?\s+(pr|пр|пулл?\s*-?\s*реквест|ревью|review|коммент\S*)|оставь(те)?\s+(ревью|review|коммент\S*)|(создай|открой|сделай)(те)?\s+(pr|пр|пулл?\s*-?\s*реквест|пиар))(?![а-яё])/gi,
 };
 const LEAD_IN = /(?:[,;:&+/—–-]|(?:^|\s)(?:and|then|also|but|please|pls|plz|now|just|ok|okay|yes|yep|yeah|sure|alright|lgtm|go ahead and|go ahead|let'?s|you can|can you|could you|would you|will you|feel free to|git|run git|approve|approved|и|но|а|потом|затем|тогда|теперь|ок|окей|да|давай|можешь|можно|пожалуйста))$/i;
 const NEG_EN = /\b(not|don'?t|do not|never|no|no need to|without|hold off( on)?|wait (with|on|before)|avoid|stop|before you|until)\b[^.!?]*$/i;
 const NEG_RU = /(^|[^а-яё])(не|нельзя|без|пока не|рано|подожди(те)?|стоп|не надо|не нужно|не стоит|пока что не)(?![а-яё])[^.!?]*$/i;
-const NOUN_NEXT = /^\s*([0-9a-f]{6,40}\b|(is|was|are|were|has|had|failed|fails|broke|breaks|broken|doesn'?t|didn'?t|isn'?t|wasn'?t|won'?t|упал\S*|сломал\S*|не прош\S*|прош[её]л|был\S*)(?![a-zа-яё]))/i;
-const DEFERRED = /(?<![a-zа-яё])(later|tomorrow|tonight|after|only|if|when|once|until|unless|не|нельзя|рано|позже|завтра|когда|если|после|пока)(?![a-zа-яё])/i;
+const NOUN_NEXT = /^\s*([0-9a-f]{6,40}\b|(is|was|are|were|has|had|failed|fails|broke|breaks|broken|doesn'?t|didn'?t|isn'?t|wasn'?t|won'?t|упал\S*|сломал\S*|не прош\S*|прош[её]л|был\S*|уведомл\S*|событ\S*|нотиф\S*|сообщ\S*)(?![a-zа-яё]))/i;
+const DEFERRED = /(?<![a-zа-яё])(later|tomorrow|tonight|until|unless|не|нельзя|рано|позже|завтра)(?![a-zа-яё])|запрещ/i;
 const WRONG_SENSE = {
   commit: null,
   push: /(?<![a-z])(into|onto)(?![a-z])/i,
@@ -143,35 +144,45 @@ export function approves(kind, prompt) {
 const ATTRIBUTION = /co-authored-by:|generated with \[?claude|🤖 generated|noreply@anthropic\.com/i;
 const CYRILLIC = /[Ѐ-ӿ]/;
 
-/** Problems in the text a commit or publish command would send out. */
-export function textProblems(text) {
+/** Problems in what a commit or publish command sends: attribution anywhere, Cyrillic in the message text. */
+export function textProblems(message, command = message) {
   const problems = [];
-  if (ATTRIBUTION.test(text)) problems.push("it contains an AI attribution line (Co-Authored-By / Generated with Claude Code); remove it");
-  if (CYRILLIC.test(text)) problems.push("it contains non-English (Cyrillic) text; everything that leaves this machine must be in English");
+  if (ATTRIBUTION.test(message) || ATTRIBUTION.test(command)) {
+    problems.push("it contains an AI attribution line (Co-Authored-By / Generated with Claude Code); remove it");
+  }
+  if (CYRILLIC.test(message)) problems.push("it contains non-English (Cyrillic) text; everything that leaves this machine must be in English");
   return problems;
 }
 
-const MESSAGE_FLAGS = /^(-m|--message|-t|--title|-b|--body|--notes|-n)$/;
-const MESSAGE_ATTACHED = /^(?:-m|--message=|--title=|--body=|--notes=)(.+)$/s;
+const GIT_MESSAGE = /^(-m|--message|-[a-zA-Z]*m)$/;
+const GH_MESSAGE = /^(-t|--title|-b|--body|--notes|-n)$/;
+const ATTACHED = /^(?:-[a-zA-Z]*m(?=\S)|--message=|--title=|--body=|--notes=)(.+)$/s;
+const GH_ATTACHED = /^(?:-[bt](?=\S))(.+)$/s;
 const FIELD = /^(-f|-F|--field|--raw-field)$/;
+const FIELD_ATTACHED = /^(?:-[fF]|--field=|--raw-field=)((body|title|message)=.+)$/s;
 
-/** The message text a command sends out: -m, --title, --body, gh api fields, heredoc bodies. */
+/** The message text a command sends out: -m, --title, --body, gh api fields, heredocs fed to git or gh. */
 export function outgoingText(command) {
   const parts = [];
-  let sends = false;
   for (const seg of segments(String(command ?? ""))) {
     if (seg.cmd !== "git" && seg.cmd !== "gh" && !HTTP_CLIENTS.has(seg.cmd)) continue;
-    const args = seg.cmd === "git" ? gitSubcommand(seg.args).rest : seg.args;
-    if (seg.cmd === "git" && !["commit", "tag", "notes", "merge", "revert"].includes(gitSubcommand(seg.args).sub)) continue;
-    sends = true;
-    args.forEach((a, i) => {
-      if (MESSAGE_FLAGS.test(args[i - 1] ?? "") || (FIELD.test(args[i - 1] ?? "") && /^(body|title|message)=/.test(a))) parts.push(a);
-      const attached = MESSAGE_ATTACHED.exec(a);
+    const { sub, rest } = seg.cmd === "git" ? gitSubcommand(seg.args) : { sub: "", rest: seg.args };
+    if (seg.cmd === "git" && !["commit", "tag", "notes", "merge", "revert"].includes(sub)) continue;
+    const flag = seg.cmd === "git" ? GIT_MESSAGE : GH_MESSAGE;
+    rest.forEach((a, i) => {
+      const prev = rest[i - 1] ?? "";
+      if (flag.test(prev) || (FIELD.test(prev) && /^(body|title|message)=/.test(a)) || /^(-d|--data|--json)$/.test(prev)) parts.push(a);
+      const attached = ATTACHED.exec(a) ?? (seg.cmd === "gh" ? GH_ATTACHED.exec(a) ?? FIELD_ATTACHED.exec(a) : null);
       if (attached) parts.push(attached[1]);
-      if (/^(-d|--data|--json)$/.test(args[i - 1] ?? "")) parts.push(a);
     });
   }
-  if (sends) parts.push(...extractHeredocs(String(command ?? "")).bodies);
+  const { flat, bodies } = extractHeredocs(String(command ?? ""));
+  const top = splitParts(flat);
+  top.forEach((p, i) => {
+    if (!/\b(git|gh)\b/.test(p.text)) return;
+    const fed = [p.text, i > 0 && top[i - 1].sep === "|" ? top[i - 1].text : ""].join(" ");
+    for (const m of fed.matchAll(/<<heredoc(\d+)/g)) parts.push(bodies[Number(m[1])] ?? "");
+  });
   return parts.join("\n");
 }
 

@@ -73,7 +73,7 @@ if [ $DO_STATUS -eq 1 ]; then
   jq -e 'type == "object"' "$SETTINGS" >/dev/null 2>&1 || die "$SETTINGS is not a JSON object; fix it and run again"
   CURRENT=$(jq -r '.statusLine.command // ""' "$SETTINGS")
   # shellcheck disable=SC2088  # compares the literal string stored in settings.json
-  if [ "$CLAUDE_DIR" = "$HOME/.claude" ]; then STATUS_CMD="~/.claude/statusline.sh"; else STATUS_CMD="$LINK"; fi
+  if [ "$CLAUDE_DIR" = "$HOME/.claude" ]; then STATUS_CMD="~/.claude/statusline.sh"; else STATUS_CMD="'$LINK'"; fi
   if [ "$CURRENT" != "$STATUS_CMD" ]; then
     BACKUP="$SETTINGS.bak.$STAMP"
     cp "$SETTINGS" "$BACKUP"

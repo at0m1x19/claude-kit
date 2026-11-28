@@ -39,3 +39,7 @@ test('an edit result draws as one line, and in full under ctrl+o', async ($, on)
   expect(JSON.stringify(await off.find({ type: 'Text' }) ?? '')).not.toContain('edited src/app.py')
   await off.unmount()
 })
+
+test('a new two-line file counts two lines', async () => {
+  expect(counts({ filePath: '/r/n.py', type: 'create', content: 'a\nb\n', structuredPatch: [] }).added).toBe(2)
+})

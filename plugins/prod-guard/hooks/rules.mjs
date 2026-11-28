@@ -148,7 +148,7 @@ function gitRule(seg, ctx) {
     const dd = rest.indexOf("--");
     const positional = (dd === -1 ? rest : rest.slice(0, dd)).filter((a) => !a.startsWith("-"));
     const creates = /[bB]/.test(short) || rest.includes("--orphan");
-    const fileLike = positional.some((p) => p === "." || /\.\w+$/.test(p) || (p.includes("/") && !/^(origin|upstream)\//.test(p)));
+    const fileLike = positional.some((p) => p === "." || FILE_EXT.test(p));
     if (rest.includes("--force") || rest.includes("--patch") || /[fp]/.test(short) || (dd !== -1 && dd < rest.length - 1)
         || (!creates && (fileLike || positional.length >= 2))) {
       return ask(`git checkout ${rest.join(" ")}`, discardReason);
@@ -163,6 +163,8 @@ function gitRule(seg, ctx) {
   }
   return allow;
 }
+
+const FILE_EXT = /\.(py|pyi|[cm]?[jt]sx?|json|md|ya?ml|toml|css|scss|html|go|rs|java|kt|rb|php|sh|txt|cfg|ini|lock|sql|xml|vue|svelte)$/i;
 
 const PUSH_VALUE_OPTS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
 
@@ -385,13 +387,44 @@ function segmentRule(seg, ctx) {
   }
   if (DB_CLIENTS.has(cmd)) {
     const marker = prodTargetHit(seg, ctx.config, ctx.shellEnv) ?? prodMarkerHit(seg.text, ctx.config);
-    return marker ? ask(`${cmd} … ${marker}`, `runs against a database that looks like production (found "${marker}")`) : allow;
+    if (!marker || readOnlySql(seg)) return allow;
+    return ask(`${cmd} … ${marker}`, `runs against a database that looks like production (found "${marker}")`);
   }
   if (NO_MARKER_CHECK.has(cmd)) return allow;
   const marker = prodTargetHit(seg, ctx.config, ctx.shellEnv);
   if (!marker) return allow;
   if (HTTP_CLIENTS.has(cmd) && !httpRequest(seg).writes) return allow;
+  if (!envMarker(seg, ctx) && readOnlyCall(seg)) return allow;
   return ask(`${cmd} … ${marker}`, `seems to target a production environment (found "${marker}")`);
+}
+
+const READ_VERBS = new Set(["get", "list", "describe", "read", "show", "logs", "log", "tail", "status", "ls", "cat", "info", "view",
+  "history", "top", "version", "help", "whoami", "inspect", "ps", "images", "print", "diff", "plan", "browse", "open"]);
+const MUTATE = /^(create|delete|deploy|apply|update|set|put|post|patch|rm|remove|destroy|drop|run|exec|restart|stop|start|scale|reset|push|upload|import|release|rollback|terminate|promote|migrate|write|add|edit|replace|kill|purge|clear|sync|up|down)$/i;
+const READ_REMOTE = /^(tail|cat|less|more|head|grep|ls|journalctl|ps|df|du|top|htop|uptime|free|whoami|hostname|uname|systemctl\s+status|docker\s+(ps|logs|images|inspect)|kubectl\s+(get|describe|logs|top))\b/;
+const READ_SQL = /^\s*(select|show|explain|describe|desc|with|\\[a-z?])\b/i;
+const WRITE_SQL = /\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|vacuum)\b/i;
+
+function envMarker(seg, ctx) {
+  const values = [...Object.entries(seg.env), ...Object.entries(ctx.shellEnv ?? {})]
+    .filter(([k]) => k !== "NODE_ENV" && !k.startsWith("AWS_") && !k.startsWith("__")).map(([, v]) => v);
+  return values.some((v) => markerHit(String(v), ctx.config));
+}
+
+function readOnlyCall(seg) {
+  const words = seg.args.filter((a, i) => !a.startsWith("-") && !/^-/.test(seg.args[i - 1] ?? "") || i === 0 && !a.startsWith("-"));
+  if (seg.cmd === "ssh" || seg.cmd === "mosh") {
+    const remote = words.slice(1).join(" ");
+    return remote !== "" && READ_REMOTE.test(remote);
+  }
+  return words.some((w) => READ_VERBS.has(w.toLowerCase())) && !words.some((w) => MUTATE.test(w));
+}
+
+function readOnlySql(seg) {
+  const at = seg.args.findIndex((a) => /^(-c|--command|-e|--execute|--eval)$/.test(a));
+  const sql = at === -1 ? seg.args.find((a) => /^--(command|execute|eval)=/.test(a))?.replace(/^--\w+=/, "") : seg.args[at + 1];
+  if (seg.cmd === "bq" && seg.args.some((a) => /^(ls|show|head)$/.test(a))) return true;
+  return sql !== undefined && READ_SQL.test(sql) && !WRITE_SQL.test(sql);
 }
 
 const RANK = { allow: 0, ask: 1, deny: 2 };

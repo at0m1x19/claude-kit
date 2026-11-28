@@ -23,3 +23,9 @@ test("honest edits pass", async () => {
   expect(weakenings("src/app.py", "assert x", "")).toEqual([]);
   expect(weakenings("playwright.config.ts", "  timeout: 60_000,", "  timeout: 30_000,")).toEqual([]);
 });
+
+test("third review: test.slow() without a number; retry logic under test is fine", async () => {
+  expect(weakenings("e2e/a.spec.ts", "test('x', async () => {", "test('x', async () => {\n  test.slow();").some((w) => w.includes("slow"))).toBe(true);
+  expect(weakenings("tests/test_client.py", "    assert client.get() == 'ok'", "    assert client.retry(3) == 'ok'")).toEqual([]);
+  expect(weakenings("tests/test_fetch.py", "    r = fetch(url)", "    r = fetch(url, retries=3)")).toEqual([]);
+});

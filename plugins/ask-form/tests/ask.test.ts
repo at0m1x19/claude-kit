@@ -37,8 +37,10 @@ const band = ($) => $.ui.mount({ plugin: 'ask-form', surface: 'terminal', compon
 
 test('the rule goes into the system prompt', async ($, on) => {
   setup(on)
-  const out = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] })
+  const out = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: ['AskUserQuestion'], outputStyle: null, traits: [] })
   expect(out.sections.at(-1).text).toBe(ASK_RULE)
+  const sub = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: ['Bash'], outputStyle: null, traits: [] })
+  expect(sub.sections.at(-1).text).not.toBe(ASK_RULE)
 })
 
 test('text questions offer a form; the button asks Claude to re-ask them as one', async ($, on) => {

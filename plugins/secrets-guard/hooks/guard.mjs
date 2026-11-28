@@ -24,7 +24,8 @@ export function register(on) {
   on("tool.call", { tool: "Grep" }, async ($, e, next) => {
     const home = (await $.env.get("HOME")) ?? "";
     const target = [e.path, e.glob].find((p) => p && isSecretPath(p, home));
-    if (!target || e.output_mode === "files_with_matches" || e.output_mode === "count") return next(e);
+    const mode = e.output_mode ?? "files_with_matches";
+    if (!target || mode === "files_with_matches" || mode === "count") return next(e);
     return hold($, e, next, {
       what: `search inside ${target}`,
       details: [["Search", `${e.pattern} in ${target}`]],

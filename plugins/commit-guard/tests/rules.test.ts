@@ -80,7 +80,7 @@ test("fable review: heredoc commits, wrong-sense approvals, Cyrillic only in the
   expect(requiredApprovals("cat <<'EOF' | git commit -F -\nmsg\nEOF")).toEqual(["commit"]);
   expect(requiredApprovals("git --git-dir .git commit -m x")).toEqual(["commit"]);
   expect(requiredApprovals("git push --dry-run")).toEqual([]);
-  for (const [kind, text] of [["commit", "коммить не надо"], ["commit", "commit only after tests pass"], ["push", "push this item onto the stack"],
+  for (const [kind, text] of [["commit", "коммить не надо"], ["commit", "commit tomorrow"], ["push", "push this item onto the stack"],
     ["publish", "post the results here in chat"], ["commit", "commit 1a2b3c4d5e6f\nAuthor: x"], ["commit", "would you commit this as is, or refactor first?"]]) {
     expect(`${kind}: ${text} → ${approves(kind, text)}`).toBe(`${kind}: ${text} → false`);
   }
@@ -89,4 +89,24 @@ test("fable review: heredoc commits, wrong-sense approvals, Cyrillic only in the
   }
   expect(textProblems(outgoingText("cd ~/Документы/app && git commit -m 'fix login'"))).toEqual([]);
   expect(textProblems(outgoingText("git commit -m \"$(cat <<'EOF'\nИсправил\nEOF\n)\"")).length).toBe(1);
+});
+
+test("third review: combined flags, пуш-уведомления, reset HEAD, conditions, pull, unrelated heredocs", async () => {
+  const cyr = "Исправил";
+  expect(textProblems(outgoingText(`git commit -am "${cyr}"`)).length).toBe(1);
+  expect(textProblems(outgoingText(`gh issue comment 5 -b"${cyr}"`)).length).toBe(1);
+  expect(textProblems(outgoingText(`gh api repos/o/r/issues -fbody="${cyr}"`)).length).toBe(1);
+  expect(textProblems(outgoingText("git commit -qm 'fix'\n\nCo-Authored-By: x"), "git commit -qm 'fix\n\nCo-Authored-By: x'").length).toBe(1);
+  expect(textProblems(outgoingText(`cat > notes.md <<EOF\n${cyr}\nEOF\ngit commit -m docs`))).toEqual([]);
+  for (const [kind, text] of [["push", "Почини пуш-уведомления в приложении"], ["push", "посмотри пуш уведомления"], ["push", "Пуш в main запрещён, работай в ветке"]]) {
+    expect(`${kind}: ${text} → ${approves(kind, text)}`).toBe(`${kind}: ${text} → false`);
+  }
+  for (const [kind, text] of [["commit", "Fix it and commit when done"], ["push", "commit, push when green"], ["commit", "commit only src/"], ["push", "запушь когда закончишь"],
+    ["commit", "Зафиксируй."], ["commit", "ок, зафиксируй!"]]) {
+    expect(`${kind}: ${text} → ${approves(kind, text)}`).toBe(`${kind}: ${text} → true`);
+  }
+  for (const c of ["git reset HEAD", "git reset HEAD -- file.py", "git reset Makefile", "git reset src/components", "git pull", "git pull --ff-only"]) {
+    expect(`${c} → ${requiredApprovals(c).join(",")}`).toBe(`${c} → `);
+  }
+  for (const c of ["git reset main", "git reset HEAD~1", "git reset abc1234", "git pull --rebase"]) expect(`${c} → ${requiredApprovals(c).join(",")}`).toBe(`${c} → commit`);
 });

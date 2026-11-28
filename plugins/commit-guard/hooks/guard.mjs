@@ -19,6 +19,14 @@ export function register(on) {
 
   on("attribution.text", { kind: ["commit", "pr"] }, () => ({ text: "" }));
 
+  on("tool.call", { tool: "AskUserQuestion" }, async ($, e, next) => {
+    const ran = await next(e);
+    if (next.origin.plugin !== "engine" || e.agentId !== undefined || ran.isError || ran.deny !== undefined) return ran;
+    const answers = Object.values(ran.result?.answers ?? {}).map(String).filter(Boolean);
+    if (answers.length > 0) lastPrompt = [lastPrompt ?? "", ...answers].join("\n");
+    return ran;
+  });
+
   on("tool.call", { tool: "Bash" }, guardBash).catch(($, e, next) => (next.called
     ? next(e)
     : { deny: `commit-guard failed (${next.error.message}), so this command was not run. Tell the user.` }));
@@ -48,7 +56,7 @@ async function guardBash($, e, next) {
       // an unreadable file is checked by git or gh itself
     }
   }
-  const problems = textProblems(outgoing);
+  const problems = textProblems(outgoing, command);
   if (problems.length > 0) {
     return { deny: `commit-guard blocked this command: ${problems.join("; ")}. Fix the text and run it again.` };
   }

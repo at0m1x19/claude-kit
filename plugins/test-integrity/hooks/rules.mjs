@@ -12,7 +12,8 @@ const SKIPS = [
   [/\b(test|it|describe)(\.describe)?\.skip\b|\b(xit|xdescribe|xtest)\(|\btest\.fixme\b/, "skips a test"],
   [/\b(test|it|describe)(\.describe)?\.only\b|\bfit\(|\bfdescribe\(/, "runs only one test (.only), so the others stop running"],
   [/\btest\.fail\(/, "marks a test as expected to fail"],
-  [/@pytest\.mark\.flaky\b|\.retry\(|\bretries\s*[:=]|reruns\s*=|--reruns/, "adds retries, which hide a failure"],
+  [/@pytest\.mark\.flaky\b|--reruns\b|\bjest\.retryTimes\(|\.configure\(\s*\{[^}]*\bretries\b|^\s*retries\s*:/, "adds retries, which hide a failure"],
+  [/\btest\.slow\(\s*\)/, "marks a test as slow, tripling its timeout"],
   [ALWAYS_PASSES, "adds an assertion that always passes"],
   [/^\s*(#|\/\/)\s*(assert\b|expect\(|await expect\(|self\.assert)/, "comments out an assertion"],
 ];

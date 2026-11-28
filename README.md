@@ -101,11 +101,11 @@ These commands are refused unless your **latest message** asks for that action:
 
 | Action | Commands | Words that approve it |
 |---|---|---|
-| commit | `git commit`, `commit-tree`, `merge`, `rebase`, `reset` that moves HEAD, `cherry-pick`, `revert`, `am`, `tag`, `update-ref`, `branch -f` | "commit", "закоммить", "коммить", "зафиксируй" |
+| commit | `git commit`, `commit-tree`, `merge`, `rebase`, `pull --rebase`, `reset` that moves HEAD (`--hard`/`--soft`, `HEAD~1`, a hash, `main`, `origin/…`), `cherry-pick`, `revert`, `am`, `tag`, `update-ref`, `branch -f`, `checkout -B` | "commit", "закоммить", "коммить", "зафиксируй" |
 | push | `git push`, `gh pr merge`, `gh release create` | "push", "запушь" |
 | publish | `gh pr create/comment/review/edit`, `gh issue create/comment`, `gh repo create/delete/archive`, `gh release delete`, `gh workflow run`, `gh secret set`, `gh api` with POST/PATCH/PUT/DELETE, `curl` writes to the GitHub or GitLab API | "post", "publish", "запости", "опубликуй", "оставь ревью", "create a PR", "создай PR" |
 
-Approval is per action: "commit" does not allow a push, and "push" does not allow committing. Only a request counts: "commit", "fix the test and commit", "can you commit?", "закоммить", "можешь закоммитить?". A question ("did you commit?"), a mention ("the commit message", "pre-commit hook"), a negation ("no need to push", "не пушь") and quoted text (lines starting with `>`, code in backticks) are not approval. A turn started by a notification rather than by you clears it.
+Approval is per action: "commit" does not allow a push, and "push" does not allow committing. Only a request counts: "commit", "fix the test and commit", "can you commit?", "закоммить", "можешь закоммитить?". A question ("did you commit?"), a mention ("the commit message", "pre-commit hook"), a negation ("no need to push", "не пушь") and quoted text (lines starting with `>`, code in backticks) are not approval. Conditions are fine ("commit when the tests pass", "запушь когда закончишь"); "later" or "завтра" are not. An answer you pick in Claude's question form ("Commit and push") counts as approval for that turn, the same as typing it. A turn started by a notification rather than by you clears it.
 
 Even when approved, a command is refused if its message (including a `-F` / `--body-file` file) has a `Co-Authored-By` / "Generated with Claude Code" line or Cyrillic text. Claude Code is also told not to add attribution in the first place.
 

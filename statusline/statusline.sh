@@ -19,7 +19,7 @@ US=$'\x1f'
 IFS="$US" read -r MODEL EFFORT CWD PROJ REPO GITWT WTNAME WTBRANCH SNAME PRNUM PRSTATE \
   CTX COST H5 H5RESET D7 D7RESET SPCT SUSD SLIM SPER <<EOF
 $(printf '%s' "$input" | jq -r 'def f(x): (try x catch "") | if . == null then "" else tostring end | gsub("[\n\r\u001f]"; " ");
-  def when(x): f(x | if type == "number" then floor
+  def when(x): f(x | if type == "number" then (if . > 100000000000 then . / 1000 else . end | floor)
     elif type != "string" or . == "" or test("^[0-9]+$") then .
     else (sub("\\.[0-9]+"; "") | sub("(\\+00:?00)$"; "Z") | try fromdateiso8601 catch "") end);
   def pct(x): f(x | if type == "number" then floor elif type == "string" and test("^[0-9.]+$") then (tonumber | floor) else "" end);
@@ -82,6 +82,7 @@ mini_bar() { # 8-cell bar for a 0..100 percentage
 time_left() { # epoch seconds → 42m, 3h57, 4d 6h; nothing when past or unknown
   local at=$1 left
   case "$at" in ''|*[!0-9]*) return ;; esac
+  [ ${#at} -gt 11 ] && at=$((at / 1000))
   left=$(( (at - $(date +%s)) / 60 ))
   [ "$left" -gt 0 ] 2>/dev/null || return
   if [ "$left" -lt 60 ]; then printf '%dm' "$left"

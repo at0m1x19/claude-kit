@@ -23,6 +23,7 @@ export const register: Register = (on) => {
 
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
+    if (!e.tools.includes('AskUserQuestion')) return composed
     return { sections: [...composed.sections, { id: 'ask-form:rule', text: ASK_RULE, scope: 'session' as const }] }
   })
 
@@ -53,7 +54,7 @@ export const register: Register = (on) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const n = await read($, pending)
-    if (e.props.hasSurvey || n === 0) return next(e)
+    if (e.props.hasSurvey || e.props.isWorking || n === 0) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
     return (
       <Box>
