@@ -5,7 +5,7 @@ const RUNNER = new RegExp('^(' + [
   'nox( -s \\S*test\\S*)?(?! -s)', 'playwright test', 'jest', 'vitest', 'mocha', 'ava', 'cypress run', 'go test', 'cargo (test|nextest)',
   'mvn( \\S+)* (test|verify)', '(\\./)?gradlew?( \\S+)* (test|check)\\b', `make( \\S+)* (tests?|check|${SCRIPT})`,
   `(npm|yarn|pnpm|bun)( (-\\S+|--prefix \\S+|-C \\S+|-r|--filter \\S+|workspace \\S+))*( run)? ${SCRIPT}`,
-  'bun test', '(pnpm|yarn|bun) (vitest|jest|mocha|playwright test|cypress run)', 'rspec', 'rake (test|spec)', 'node --test',
+  'bun test', '(pnpm|yarn|bun) (vitest|jest|mocha|playwright test|cypress run)', 'claude plugin test', 'rspec', 'rake (test|spec)', 'node --test',
   '(\\./vendor/bin/)?phpunit', 'dotnet test', 'swift test', 'mix test', 'ctest', 'deno test',
 ].join('|') + ')(\\s|$)')
 
@@ -32,8 +32,11 @@ export function isTestCommand(command: string): boolean {
 
 const CODE = /\.(py|pyi|[cm]?[jt]sx?|java|kt|kts|go|rs|rb|php|cs|swift|scala|vue|svelte|sql|sh)$/
 
+const SCRATCH = /(^|\/)\.claude\/|^\/(private\/)?tmp\/|^\/var\/folders\/|(^|\/)(scratchpad|node_modules|\.venv)\//
+
 export function isCode(path: string): boolean {
-  return CODE.test(String(path ?? ''))
+  const p = String(path ?? '')
+  return CODE.test(p) && !SCRATCH.test(p)
 }
 
 const DONE = /\b(done|fixed|(it |now |all )?(works|passes|passing)|tests? pass|green|resolved|completed|implemented)\b|готово|исправил[аи]?|исправлено|теперь работает|тесты проходят|тесты зел[её]ные|сделано|сделал[аи]?|починил[аи]?|реализовал[аи]?/i

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { expect, test } from 'claude-code/testing'
-import { bandText, claimsDone, failedRun, isTestCommand } from '../hooks/rules'
+import { bandText, claimsDone, failedRun, isCode, isTestCommand } from '../hooks/rules'
 
 test('rules', async () => {
   expect(claimsDone('Fixed: the login test passes now.')).toBe(true)
@@ -61,4 +61,11 @@ test('third review: piped failures, honest wording', async () => {
   expect(failedRun({ result: { stdout: 'Exit code 1\n...', stderr: '' } })).toBe(true)
   expect(failedRun({ result: { stdout: '12 passed in 2.0s', stderr: '' } })).toBe(false)
   for (const t of ['It is still not working.', 'The fix is ready to implement.', 'Готовы ли вы продолжить?', 'Пока не работает.']) expect(`${t} ${claimsDone(t)}`).toBe(`${t} false`)
+})
+
+test('scratch files do not count as edits; claude plugin test counts as a test run', async () => {
+  expect(isCode('/Users/me/.claude/jobs/x/tmp/review3/p1.mjs')).toBe(false)
+  expect(isCode('/tmp/probe.mjs')).toBe(false)
+  expect(isCode('/repo/plugins/a/hooks/rules.mjs')).toBe(true)
+  expect(isTestCommand('cd plugins/a && claude plugin test .')).toBe(true)
 })
