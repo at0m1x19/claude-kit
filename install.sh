@@ -3,8 +3,9 @@
 # Safe to run again: it updates what is already installed.
 #
 #   ./install.sh               install or update everything
-#   ./install.sh --no-statusline   only the mods
-#   ./install.sh --no-mods         only the status line
+#   ./install.sh --no-statusline   without the status line
+#   ./install.sh --no-mods         without the mods
+#   ./install.sh --no-skills       without the skills from skills/
 set -euo pipefail
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -16,12 +17,13 @@ MARKETPLACE="gr-kit"
 PLUGINS="prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form quiet-diff test-integrity verify-gate loop-breaker review-brake"
 MIN_VERSION="2.1.287"
 
-DO_STATUS=1; DO_GUARD=1
+DO_STATUS=1; DO_GUARD=1; DO_SKILLS=1
 for arg in "$@"; do
   case "$arg" in
     --no-statusline) DO_STATUS=0 ;;
     --no-mods|--no-guard) DO_GUARD=0 ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    --no-skills) DO_SKILLS=0 ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -86,6 +88,25 @@ if [ $DO_STATUS -eq 1 ]; then
     rm -f "$TMP"
   fi
   ok "status line: $LINK → $KIT_DIR/statusline/statusline.sh"
+fi
+
+if [ $DO_SKILLS -eq 1 ]; then
+  SKILLS_DIR="$CLAUDE_DIR/skills"
+  mkdir -p "$SKILLS_DIR"
+  for dir in "$KIT_DIR"/skills/*/; do
+    [ -f "$dir/SKILL.md" ] || continue
+    name=$(basename "$dir")
+    target="$KIT_DIR/skills/$name"
+    link="$SKILLS_DIR/$name"
+    if [ -L "$link" ] && [ "$(cd "$link" 2>/dev/null && pwd -P)" = "$target" ]; then
+      ok "skill /$name: up to date"
+    elif [ -e "$link" ] || [ -L "$link" ]; then
+      warn "skill /$name skipped: $link already exists and is not a link to this repo; remove it and run again to use the kit's copy"
+    else
+      ln -s "$target" "$link"
+      ok "skill /$name: $link → $target"
+    fi
+  done
 fi
 
 # ---- mods -----------------------------------------------------------
