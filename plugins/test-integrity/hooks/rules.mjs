@@ -12,10 +12,10 @@ const SKIPS = [
   [/\b(test|it|describe)(\.describe)?\.skip\b|\b(xit|xdescribe|xtest)\(|\btest\.fixme\b/, "skips a test"],
   [/\b(test|it|describe)(\.describe)?\.only\b|(?<![.\w$])(fit|fdescribe)\(/, "runs only one test (.only), so the others stop running"],
   [/\btest\.fail\(/, "marks a test as expected to fail"],
-  [/@pytest\.mark\.flaky\b|--reruns\b|\bjest\.retryTimes\(|\.configure\(\s*\{[^}]*\bretries\b|^\s*retries\s*:/, "adds retries, which hide a failure"],
+  [/@pytest\.mark\.flaky\b|--reruns\b|\bjest\.retryTimes\(|\.configure\(\s*\{[^}]*\bretries\b/, "adds retries, which hide a failure"],
   [/\btest\.slow\(\s*\)/, "marks a test as slow, tripling its timeout"],
   [ALWAYS_PASSES, "adds an assertion that always passes"],
-  [/^\s*(#|\/\/)\s*(assert\b|expect\(|await expect\(|self\.assert)/, "comments out an assertion"],
+  [/^\s*(#|\/\/)\s*(assert\s+[\w.()[\]]+\s*(==|!=|<=?|>=?|is\b|in\b|not\b)|assert\s+\w+\(|expect\(|await expect\(|self\.assert)/, "comments out an assertion"],
 ];
 const ASSERTION = /\bassert\b|\bexpect\(|\bassert[A-Z]\w*\(|\.should\b|\bassert_\w+\(|\.to(Be|Equal|Have|Contain|Match|Throw)/;
 const TEST_DEF = /^\s*(async\s+)?def\s+test_\w*|^\s*(test|it)(\.\w+)?\(\s*['"`]/;
@@ -45,8 +45,13 @@ export function weakenings(path, before, after) {
   if (!isTestFile(path)) return [];
   const { added, removed } = lineDiff(before, after);
   const found = [];
+  const js = /\.[cm]?[jt]sx?$/.test(String(path));
   for (const line of added) {
-    const hit = SKIPS.find(([re]) => re.test(line));
+    const comment = /^\s*(#|\/\/|\*)/.test(line);
+    const hit = SKIPS.find(([re], k) => (comment ? k === SKIPS.length - 1 : k !== SKIPS.length - 1) && re.test(line)
+      && (js || !/fit|fdescribe/.test(re.source)));
+    const configRetry = TEST_CONFIG.test(String(path)) && /^\s*retries\s*:/.test(line);
+    if (configRetry) found.push(`adds retries, which hide a failure: ${line.trim()}`);
     if (hit) found.push(`${hit[1]}: ${line.trim()}`);
   }
   const lost = removed.filter((l) => ASSERTION.test(l) && !/^\s*(#|\/\/)/.test(l)).length

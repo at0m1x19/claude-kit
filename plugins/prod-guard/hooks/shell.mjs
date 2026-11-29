@@ -1,6 +1,20 @@
 // Shared by prod-guard, commit-guard and secrets-guard: keep the three copies identical.
 
 const MAX_DEPTH = 4;
+
+function startsComment(s, i) {
+  if (s[i] !== "#" || !/[\s;&|(]/.test(s[i - 1] ?? " ")) return false;
+  let depth = 0;
+  for (let k = s.lastIndexOf("\n", i - 1) + 1; k < i; k += 1) {
+    if (s[k] === "$" && s[k + 1] === "{") {
+      depth += 1;
+      k += 1;
+    } else if (s[k] === "}" && depth > 0) {
+      depth -= 1;
+    }
+  }
+  return depth === 0;
+}
 /** Heredocs outside quotes become `<<heredocN` with bodies[N]; one with no terminator stays text. */
 export function extractHeredocs(command) {
   const s = String(command ?? "");
@@ -45,10 +59,18 @@ export function extractHeredocs(command) {
       i += 2;
       continue;
     }
-    if (s.startsWith("$((", i)) {
+    if (startsComment(s, i)) {
+      const nl = s.indexOf("\n", i);
+      const end = nl === -1 ? s.length : nl;
+      out += s.slice(i, end).replace(/\\+$/, "");
+      i = end;
+      continue;
+    }
+    if (s.startsWith("$((", i) || (s.startsWith("((", i) && /[\s;&|]/.test(s[i - 1] ?? " "))) {
+      const open = s[i] === "$" ? "$((" : "((";
       arith += 1;
-      out += "$((";
-      i += 3;
+      out += open;
+      i += open.length;
       continue;
     }
     if (arith > 0) {
@@ -69,7 +91,7 @@ export function extractHeredocs(command) {
       i += 1;
       continue;
     }
-    if (c === "<" && s[i + 1] === "<" && s[i + 2] !== "<" && s[i - 1] !== "<") {
+    if (c === "<" && s[i + 1] === "<" && s[i + 2] !== "<" && s[i - 1] !== "<" && !/^\s*let\s/.test(s.slice(s.lastIndexOf("\n", i - 1) + 1, i))) {
       const m = /^<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/.exec(s.slice(i));
       if (m) {
         const p = { tag: m[3], text: m[0], index: -1, quoted: m[2] !== "" };
@@ -111,7 +133,15 @@ export function tokenize(text) {
       continue;
     }
     cur ??= "";
-    if (c === "$" && text[i + 1] === "'") {
+    if ((c === "$" || ((c === "<" || c === ">") && cur === "")) && text[i + 1] === "(") {
+      const end = closingParen(text, i + 2);
+      cur += text.slice(i, end + 1);
+      i = end;
+    } else if (c === "`" && text.indexOf("`", i + 1) !== -1) {
+      const end = text.indexOf("`", i + 1);
+      cur += text.slice(i, end + 1);
+      i = end;
+    } else if (c === "$" && text[i + 1] === "'") {
       for (i += 2; i < text.length && text[i] !== "'"; i += 1) {
         if (text[i] === "\\" && i + 1 < text.length) i += 1;
         cur += text[i];
@@ -123,6 +153,12 @@ export function tokenize(text) {
       i = stop;
     } else if (c === '"') {
       for (i += 1; i < text.length && text[i] !== '"'; i += 1) {
+        if (text[i] === "$" && text[i + 1] === "(") {
+          const end = closingParen(text, i + 2);
+          cur += text.slice(i, end + 1);
+          i = end;
+          continue;
+        }
         if (text[i] === "\\" && i + 1 < text.length) i += 1;
         cur += text[i];
       }
@@ -148,6 +184,12 @@ export function splitParts(command) {
   };
   for (let i = 0; i < command.length; i += 1) {
     const c = command[i];
+    if (c === "$" && command[i + 1] === "(" && quote !== "'" && quote !== "$'") {
+      const end = closingParen(command, i + 2);
+      cur += command.slice(i, end + 1);
+      i = end;
+      continue;
+    }
     if (quote) {
       cur += c;
       if (c === "\\" && (quote === '"' || quote === "$'") && i + 1 < command.length) {
@@ -161,6 +203,17 @@ export function splitParts(command) {
     if (c === "\\" && i + 1 < command.length) {
       i += 1;
       cur += c + command[i];
+      continue;
+    }
+    if (startsComment(command, i)) {
+      const nl = command.indexOf("\n", i);
+      i = (nl === -1 ? command.length : nl) - 1;
+      continue;
+    }
+    if (c === "`" && command.indexOf("`", i + 1) !== -1) {
+      const end = command.indexOf("`", i + 1);
+      cur += command.slice(i, end + 1);
+      i = end;
       continue;
     }
     if (c === "$" && command[i + 1] === "'") {
@@ -276,7 +329,7 @@ function closingParen(s, from) {
 }
 
 /** Bodies of $(...), `...`, <(...) and >(...) outside single quotes. */
-export function substitutions(command) {
+export function substitutions(command, comments = true) {
   const found = [];
   let quote = null;
   for (let i = 0; i < command.length; i += 1) {
@@ -291,6 +344,11 @@ export function substitutions(command) {
     }
     if (c === "'" && quote === null) {
       quote = "'";
+      continue;
+    }
+    if (comments && c === "#" && quote === null && startsComment(command, i)) {
+      const nl = command.indexOf("\n", i);
+      i = (nl === -1 ? command.length : nl) - 1;
       continue;
     }
     if (c === '"') quote = quote === '"' ? null : '"';
@@ -310,7 +368,12 @@ export function substitutions(command) {
 
 const PREFIXES = new Set(["command", "builtin", "nohup", "time", "then", "do", "else", "elif", "if", "while", "until", "!",
   "chronic", "unbuffer", "caffeinate", "stdbuf", "ionice", "doas", "sudo", "env", "nice", "xargs", "exec", "timeout", "gtimeout",
-  "watch", "strace", "ltrace", "parallel", "flock", "setsid", "taskset", "chrt", "nocorrect", "noglob"]);
+  "watch", "strace", "ltrace", "parallel", "flock", "setsid", "taskset", "chrt", "nocorrect", "noglob", "ssh-agent", "coproc"]);
+const RUNNER_VALUE_FLAGS = new Set(["--with", "--with-requirements", "--python", "-p", "--project", "--directory", "--env-file", "--extra",
+  "--group", "--package", "--index", "--from", "-d", "--duration", "-r", "--region", "-t", "--mfa-token", "-C", "--cd", "--config", "-c",
+  "--project-dir", "--token"]);
+const RUNNERS = new Set(["uv run", "poetry run", "pdm run", "hatch run", "rye run", "pipenv run", "bundle exec", "pnpm exec", "yarn exec",
+  "npm exec", "mise exec", "rtx exec", "doppler run", "aws-vault exec", "direnv exec", "op run"]);
 const VALUE_FLAGS = {
   sudo: "ughpCUrtDT",
   doas: "uC",
@@ -319,7 +382,7 @@ const VALUE_FLAGS = {
   ionice: "cnp",
   caffeinate: "wt",
   stdbuf: "ioe",
-  xargs: "nIiPLldEesa",
+  xargs: "nIiPLldEesaJ",
   exec: "a",
   timeout: "sk",
   gtimeout: "sk",
@@ -343,17 +406,40 @@ function takesValue(prefix, flag) {
 
 /** Drops one wrapper such as `sudo -u x` or `op run --` from the front of words. */
 function dropWrapper(words) {
+  if ((words[0] ?? "").includes("/")) {
+    const base = words[0].split("/").pop();
+    if (PREFIXES.has(base) || ["op", "script", "arch", "uv", "poetry", "pdm", "hatch", "rye", "pipenv", "bundle", "mise", "doppler", "aws-vault", "direnv"].includes(base)) {
+      words[0] = base;
+    }
+  }
   const first = words[0];
-  if (first === "op" && words[1] === "run") {
+  const pair = `${first} ${words[1]}`;
+  if (RUNNERS.has(pair)) {
     const dd = words.indexOf("--");
-    words.splice(0, dd === -1 ? words.length : dd + 1);
+    if (dd !== -1 && ["op run", "mise exec", "rtx exec", "doppler run", "aws-vault exec"].includes(pair)) {
+      words.splice(0, dd + 1);
+      return true;
+    }
+    words.splice(0, pair === "direnv exec" ? 3 : 2);
+    while (words.length > 0 && /^-/.test(words[0]) && words[0] !== "--") {
+      const flag = words.shift();
+      if (RUNNER_VALUE_FLAGS.has(flag)) words.shift();
+    }
+    if (words[0] === "--") words.shift();
+    if (pair === "aws-vault exec") words.shift();
+    if (pair === "mise exec" || pair === "rtx exec") while (words.length > 1 && /@/.test(words[0])) words.shift();
+    return true;
+  }
+  if (first === "arch") {
+    words.shift();
+    while (words.length > 0 && /^-/.test(words[0])) words.shift();
     return true;
   }
   if (first === "script") {
     words.shift();
     while (words.length > 0 && /^-/.test(words[0])) {
       const flag = words.shift();
-      if (flag === "-c" || flag === "--command") {
+      if (/^-[a-zA-Z]*c$/.test(flag) || flag === "--command") {
         const inner = words.shift() ?? "";
         words.splice(0, words.length, ...tokenize(inner));
         return true;
@@ -385,10 +471,12 @@ export function parseSegment(segment) {
   const words = tokenize(text);
   const env = {};
   const inputs = [];
+  const glued = /^([\w./-]+)<<<(.+)$/s.exec(words[0] ?? "");
+  if (glued) words.splice(0, 1, glued[1], "<<<", glued[2]);
   let changed = true;
   while (changed && words.length > 0) {
     changed = false;
-    const assign = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(words[0]);
+    const assign = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(words[0]);
     if (/^[0-9]*(>>?|<|&>|<<<)$/.test(words[0]) && words.length > 1) {
       words.splice(0, 2);
       changed = true;
@@ -406,6 +494,10 @@ export function parseSegment(segment) {
       words.shift();
       changed = true;
     } else {
+      if ((words[0] ?? "").split("/").pop() === "aws-vault" && words[1] === "exec") {
+        const profile = words.slice(2).find((w, k, rest) => !w.startsWith("-") && !/^(-d|--duration|-r|--region|-t|--mfa-token|-j)$/.test(rest[k - 1] ?? ""));
+        if (profile) env.AWS_PROFILE = profile;
+      }
       const kept = [...words];
       if (words[0] === "xargs") {
         const a = words.findIndex((w, k) => k > 0 && (w === "-a" || w === "--arg-file"));
@@ -426,7 +518,8 @@ export function parseSegment(segment) {
   if (words.length === 0) {
     return Object.keys(env).length > 0 || inputs.length > 0 ? { cmd: "", args: [], env, text, inputs } : null;
   }
-  const cmd = words[0].split("/").pop();
+  const which = /^\$\((?:which|command\s+-v|type\s+-p)\s+([\w./-]+)\)$/.exec(words[0]);
+  const cmd = (which ? which[1] : words[0]).split("/").pop();
   return { cmd, args: words.slice(1), env, text, inputs };
 }
 
@@ -484,6 +577,11 @@ function nested(seg, bodies) {
     }
     const hs = seg.args.indexOf("<<<");
     if (hs !== -1 && seg.args[hs + 1] !== undefined) out.push(seg.args[hs + 1]);
+    for (const a of seg.args) {
+      if (!a.startsWith("<(")) continue;
+      const feeder = segments(a.slice(2, -1)).at(-1);
+      if (feeder) out.push(...piped(feeder, bodies));
+    }
     return out;
   }
   if (seg.cmd === "su" || seg.cmd === "runuser") {
@@ -514,8 +612,8 @@ function nested(seg, bodies) {
 
 export function segments(command, depth = 0) {
   const { flat: noDocs, bodies, expanding } = extractHeredocs(String(command ?? ""));
-  const flat = noDocs.replace(/\\\n/g, " ");
-  const inDocs = expanding.flatMap((k) => substitutions(bodies[k] ?? ""));
+  const flat = noDocs.replace(/\\\n/g, "");
+  const inDocs = expanding.flatMap((k) => substitutions(bodies[k] ?? "", false));
   const out = depth < MAX_DEPTH ? [...substitutions(flat), ...inDocs].flatMap((s) => segments(s, depth + 1)) : [];
   let prev = null;
   for (const part of splitParts(flat)) {

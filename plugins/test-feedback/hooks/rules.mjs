@@ -30,7 +30,7 @@ function withoutDataText(command) {
 export function isTestCommand(command) {
   return withoutDataText(command)
     .split(/&&|\|\||[;|&\n]/)
-    .map((part) => part.trim().replace(/^[({]\s*/, "").replace(LAUNCHER, ""))
+    .map((part) => part.trim().replace(/^[({]+\s*/, "").replace(/\s*[)}]+$/, "").replace(LAUNCHER, "").replace(/^\S*\/(?=\S)/, ""))
     .some((part) => RUNNER.test(part));
 }
 

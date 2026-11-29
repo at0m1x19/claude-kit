@@ -140,8 +140,9 @@ fi
 if [ -n "$AWS_PROFILE" ]; then
   PRODS="prod production prd"
   if [ -f "$CONFIG" ]; then
-    CFG=$(jq -r '(.prodAwsProfiles // []) | join(" ")' "$CONFIG" 2>/dev/null)
-    [ -n "$CFG" ] && PRODS="$CFG"
+    if CFG=$(jq -er 'if has("prodAwsProfiles") then (.prodAwsProfiles | join(" ")) else "__default__" end' "$CONFIG" 2>/dev/null); then
+      [ "$CFG" != "__default__" ] && PRODS="$CFG"
+    fi
   fi
   IS_PROD=0
   LOWER=$(printf '%s' "$AWS_PROFILE" | tr '[:upper:]' '[:lower:]')

@@ -11,6 +11,7 @@ let lastSent = null;
 
 export function register(on) {
   on("session.start", async ($, e, next) => {
+    lastSent = null;
     await $.command.register({
       name: "ticket",
       description: "ticket-context: show the ticket for this branch; /ticket KEY pins one, /ticket off stops it",

@@ -146,7 +146,8 @@ function gitRule(seg, ctx) {
   const discardReason = "throws away uncommitted changes in these files; there is no undo";
   if (sub === "checkout") {
     const dd = rest.indexOf("--");
-    const positional = (dd === -1 ? rest : rest.slice(0, dd)).filter((a) => !a.startsWith("-"));
+    const positional = (dd === -1 ? rest : rest.slice(0, dd))
+      .filter((a, k, all) => !a.startsWith("-") && !/^[0-9]*[<>]/.test(a) && !/^[0-9]*[<>]+&?$/.test(all[k - 1] ?? ""));
     const creates = /[bB]/.test(short) || rest.includes("--orphan");
     const fileLike = positional.some((p) => p === "." || FILE_EXT.test(p) || PLAIN_FILES.test(p));
     if (rest.includes("--force") || rest.includes("--patch") || /[fp]/.test(short) || (dd !== -1 && dd < rest.length - 1)
@@ -258,6 +259,7 @@ function awsRule(seg, ctx) {
       || service === "configure" || service === "help" || service === "") {
     return allow;
   }
+  if (args.some((a) => /^--(dryrun|dry-run)$/.test(a))) return allow;
   const [, , from = "", to = ""] = positional;
   if (service === "s3" && (op === "cp" || op === "sync") && from.startsWith("s3://") && !to.startsWith("s3://")) return allow;
   const syncDelete = service === "s3" && op === "sync" && args.includes("--delete");
@@ -272,6 +274,7 @@ const INFRA = {
   terragrunt: /^(apply|destroy|import|taint|untaint|force-unlock|run-all)$/,
   pulumi: /^(up|update|destroy|refresh|import|cancel)$/,
   cdk: /^(deploy|destroy)$/,
+  sam: /^(deploy|delete|sync)$/,
   serverless: /^(deploy|remove|rollback)$/,
   sls: /^(deploy|remove|rollback)$/,
 };
@@ -280,6 +283,9 @@ const KUBECTL_RISKY = new Set(["delete", "apply", "replace", "patch", "scale", "
   "run", "exec", "label", "annotate", "taint", "cp", "expose", "autoscale"]);
 const KUBECTL_VALUE_OPTS = /^(-n|--namespace|--context|--kubeconfig|-l|--selector|-c|--container|-f|--filename|-o|--output|--cluster|--user|-s|--server)$/;
 const HELM_RISKY = new Set(["install", "upgrade", "uninstall", "delete", "rollback"]);
+const HELM_READ = new Set(["list", "ls", "status", "get", "history", "template", "lint", "show", "search", "repo", "version", "env", "diff"]);
+const KUBECTL_READ = new Set(["get", "describe", "logs", "top", "explain", "api-resources", "api-versions", "version", "config", "auth",
+  "port-forward", "proxy", "wait", "events", "diff", "cluster-info"]);
 const NET_CMDS = new Set([...HTTP_CLIENTS, "ssh", "scp", "sftp", "rsync", "mosh", "nc", "telnet"]);
 const DB_CLIENTS = new Set(["psql", "pg_dump", "pg_restore", "pg_dumpall", "mysql", "mysqldump", "mariadb", "mongo", "mongosh",
   "mongodump", "mongorestore", "redis-cli", "sqlcmd", "clickhouse-client", "cqlsh", "dropdb", "createdb", "bq", "cockroach"]);
@@ -296,12 +302,26 @@ const NO_MARKER_CHECK = new Set([
   "ln", "chmod", "stat", "file", "du", "df", "ps", "kill", "sleep", "true", "false", "test", "[",
   "aws", "export", "source", ".", "set", "unset", "read", "tee", "xxd", "base64", "date",
 ]);
+const LINTERS = new Set(["yamllint", "ruff", "pytest", "nano", "vim", "nvim", "code", "shellcheck", "eslint", "mypy", "black", "prettier",
+  "cat", "less", "jq", "yq", "pylint", "flake8", "hadolint", "actionlint", "tflint", "markdownlint"]);
+const SHORT_ENV = { "ansible-playbook": "i", ansible: "i", kamal: "d", heroku: "a", helmfile: "e", "docker-compose": "f" };
 const ENV_FLAG = /^(env|environment|stage|profile|context|kube-?context|kubeconfig|cluster|namespace|host|url|endpoint|server|settings|dbname|database|uri|dsn|target|app|project|workspace|account|subscription|tenant|site|e|E)$|env$|host$|url$/i;
-const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
+const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 const HOSTISH = /^(?:[\w.+-]+@)?([a-z0-9-]+(?:\.[a-z0-9-]+)+|[a-z0-9-]+(?=:[/~]|:\d))(?::\d+)?(?:[/:]|$)/i;
 
 function packageInstall(seg) {
-  return ["npm", "yarn", "pnpm", "bun"].includes(seg.cmd) && ["install", "i", "ci", "add"].includes(seg.args[0]);
+  const pm = ["npm", "yarn", "pnpm", "bun"].includes(seg.cmd)
+    && (["install", "i", "ci", "add", "audit", "prune", "build", "list", "ls", "outdated", "why"].includes(seg.args[0])
+      || (/^workspaces?$/.test(seg.args[0] ?? "") && !seg.args.some((a) => ACTION_WORD.test(a))
+        && seg.args.some((a) => /^(focus|install|build|lint|test|typecheck|check)\b/.test(a)))
+      || (seg.args[0] === "deploy" && seg.cmd === "pnpm")
+      || (seg.args[0] === "run" && /^(build|lint|test|format|typecheck|check|dev|start|compile)\b/.test(seg.args[1] ?? "")));
+  const build = (seg.cmd === "docker" || seg.cmd === "podman") && (seg.args[0] === "build" || (seg.args[0] === "buildx" && seg.args[1] === "build"));
+  return pm || build;
+}
+
+function pathLike(a) {
+  return a.includes("/") || /\.[a-z0-9]{1,5}$/i.test(a);
 }
 
 /** A prod marker where an environment is picked: env values, hosts, env flags, deploy args. */
@@ -312,8 +332,11 @@ export function prodTargetHit(seg, cfg, shellEnv = {}) {
   if (BUILD_TOOLS.has(seg.cmd) || packageInstall(seg)) return null;
   const values = [...Object.entries(seg.env), ...Object.entries(shellEnv)]
     .filter(([k]) => k !== "NODE_ENV" && !k.startsWith("AWS_") && !k.startsWith("__")).map(([, v]) => v);
-  const deployish = DEPLOYISH.has(seg.cmd) || DB_CLIENTS.has(seg.cmd) || ACTION_WORD.test(seg.cmd) || seg.args.some((a) => ACTION_WORD.test(a));
+  const lint = LINTERS.has(seg.cmd);
+  const deployish = DEPLOYISH.has(seg.cmd) || DB_CLIENTS.has(seg.cmd) || (!lint && (ACTION_WORD.test(seg.cmd)
+    || seg.args.some((a) => ACTION_WORD.test(a) && !a.startsWith("-"))));
   const { args } = seg;
+  const shortEnv = SHORT_ENV[seg.cmd === "docker" && args[0] === "compose" ? "docker-compose" : seg.cmd];
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     const flag = /^--?([A-Za-z][\w-]*)(?:=(.*))?$/.exec(a);
@@ -330,7 +353,10 @@ export function prodTargetHit(seg, cfg, shellEnv = {}) {
       if (!/^NODE_ENV=/.test(a)) values.push(ASSIGNMENT.exec(a)[2]);
     } else if (NET_CMDS.has(seg.cmd) && HOSTISH.test(a)) {
       values.push(HOSTISH.exec(a)[1]);
-    } else if (deployish && !(args[i - 1] ?? "").startsWith("-")) {
+    } else if (shortEnv && new RegExp(`^-[${shortEnv}]$`).test(args[i - 1] ?? "")) {
+      const hit = markerHit(a, cfg);
+      if (hit) return hit;
+    } else if (deployish && !(args[i - 1] ?? "").startsWith("-") && !(lint && pathLike(a))) {
       const hit = markerHit(a, cfg);
       if (hit) return hit;
     }
@@ -344,10 +370,14 @@ export function prodTargetHit(seg, cfg, shellEnv = {}) {
 
 function kubeRule(seg, ctx) {
   const words = seg.args.filter((a, i) => !a.startsWith("-") && !KUBECTL_VALUE_OPTS.test(seg.args[i - 1] ?? ""));
+  const known = seg.cmd === "kubectl" ? new Set([...KUBECTL_RISKY, ...KUBECTL_READ, "rollout"]) : new Set([...HELM_RISKY, ...HELM_READ]);
+  const groups = /^(plugin|plugins|repo|registry|dependency|completion|env|search|show|config|auth|certificate|kustomize|krew|cluster-info)$/;
+  const at = groups.test(words.find((w) => known.has(w) || groups.test(w)) ?? "") ? -1 : words.findIndex((w) => known.has(w));
+  const first = words[at] ?? "";
   let verb = null;
-  if (seg.cmd === "kubectl" && words[0] === "rollout") verb = /^(restart|undo|pause|resume)$/.test(words[1] ?? "") ? `rollout ${words[1]}` : null;
-  else if (seg.cmd === "kubectl") verb = KUBECTL_RISKY.has(words[0]) ? words[0] : null;
-  else verb = HELM_RISKY.has(words[0]) ? words[0] : null;
+  if (seg.cmd === "kubectl" && first === "rollout") verb = /^(restart|undo|pause|resume)$/.test(words[at + 1] ?? "") ? `rollout ${words[at + 1]}` : null;
+  else if (seg.cmd === "kubectl") verb = KUBECTL_RISKY.has(first) ? first : null;
+  else verb = HELM_RISKY.has(first) ? first : null;
   if (!verb || seg.args.some((a) => /^--dry-run/.test(a))) return allow;
   const explicit = seg.args.some((a) => /^--(context|kube-context|kubeconfig)(=|$)/.test(a));
   const kubeEnv = ctx.shellEnv?.KUBECONFIG ?? seg.env.KUBECONFIG;
@@ -387,6 +417,13 @@ function segmentRule(seg, ctx) {
     if (args.includes("-delete") && roots.some((r) => r === "/" || /^\/(Users|home|etc|usr|var|System|Library)\/?$/.test(r))) {
       return ask(`find ${roots.join(" ")} -delete`, "deletes files across a system directory");
     }
+    if (args.includes("-delete") && roots.length > 0 && roots.every((r) => r !== "." && isSafeRmTarget(r, ctx.config, ctx.cwd, ctx.cdAway))) {
+      return allow;
+    }
+    const filtered = args.some((a) => /^-(i?name|i?path|i?regex|newer|mtime|mmin|size)$/.test(a)) && !args.some((a) => a === "!" || a === "-not");
+    if (args.includes("-delete") && !filtered) {
+      return ask(`find ${roots.join(" ")} -delete`, "deletes every file it finds; there is no undo");
+    }
   }
   if (DB_CLIENTS.has(cmd)) {
     const marker = prodTargetHit(seg, ctx.config, ctx.shellEnv) ?? prodMarkerHit(seg.text, ctx.config);
@@ -405,7 +442,7 @@ const READ_VERBS = new Set(["get", "list", "describe", "read", "show", "logs", "
   "history", "top", "version", "help", "whoami", "inspect", "ps", "images", "print", "diff", "plan", "browse", "open"]);
 const MUTATE = /^(create|delete|deploy|apply|update|set|put|post|patch|rm|remove|destroy|drop|run|exec|restart|stop|start|scale|reset|push|upload|import|release|rollback|terminate|promote|migrate|write|add|edit|replace|kill|purge|clear|sync|up|down)$/i;
 const READ_REMOTE = /^(tail|cat|less|more|head|grep|ls|journalctl|ps|df|du|top|htop|uptime|free|whoami|hostname|uname|systemctl\s+status|docker\s+(ps|logs|images|inspect)|kubectl\s+(get|describe|logs|top))\b/;
-const READ_SQL = /^\s*(select|show|explain|describe|desc|with|\\[a-z?])\b/i;
+const READ_SQL = /^\s*((select|show|explain|describe|desc|with)\b|\\(d[a-zA-Z+]*|l\+?|x|\?|conninfo|timing|dn\+?)(\s|$))/i;
 const WRITE_SQL = /\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|vacuum)\b/i;
 
 function envMarker(seg, ctx) {

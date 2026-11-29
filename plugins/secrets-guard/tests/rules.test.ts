@@ -77,3 +77,10 @@ test("fifth review: brace lists that hide .env still ask", async () => {
   }
   expect(bashExposure("cat {a,b}.json", HOME)).toEqual([]);
 });
+
+test("sixth review: comments, redirects to the terminal, scripts fed by heredoc, git show rev:path", async () => {
+  for (const c of ["# let's look\nenv", "echo $API_KEY 2>/dev/null", "python - <<EOF\nprint(open('.env').read())\nEOF", "git show HEAD:.env.local", "echo $PGPASSWORD"]) {
+    expect(`${c.slice(0, 30)} → ${bashExposure(c, HOME).length > 0}`).toBe(`${c.slice(0, 30)} → true`);
+  }
+  for (const c of ["echo $SSH_AUTH_SOCK", "cat .env.example>out"]) expect(`${c} → ${bashExposure(c, HOME).join(",")}`).toBe(`${c} → `);
+});

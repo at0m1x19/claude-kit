@@ -11,7 +11,7 @@ export function ticketFromBranch(branch, projects = []) {
     ? wanted.includes(k.split("-")[0].toUpperCase())
     : /^[A-Z][A-Z0-9]+-\d+$/.test(k) && !NOT_TICKETS.has(k.split("-")[0])));
   if (key) return { kind: "key", id: key.toUpperCase() };
-  if (/^\d{4}[-_.]\d{1,2}([-_.]\d{1,2})?$/.test(last) || /^v?\d+\.\d+/.test(last)) return null;
+  if (/^(19|20)\d{2}[-_.]\d{1,2}([-_.]\d{1,2})?([-_.]|$)/.test(last) || /^v?\d+\.\d+/.test(last)) return null;
   const issue = /^(?:(?:issue-|gh-|#)(\d+)|(\d{2,}))(?:[-_]|$)/.exec(last);
   return issue ? { kind: "github", id: issue[1] ?? issue[2] } : null;
 }

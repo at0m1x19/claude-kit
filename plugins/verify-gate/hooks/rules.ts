@@ -1,4 +1,4 @@
-const LAUNCHER = /^((\S+=\S*|sudo|env|time|nice|command|exec|timeout\s+\S+|npx|bunx|pnpx|uvx|uv run|poetry run|pipenv run|pdm run|hatch run|rye run|pnpm exec|yarn exec|bundle exec|docker(-compose| compose) (run|exec)( -\S+| --\S+)* \S+)\s+)*/
+const LAUNCHER = /^((\S+=\S*|cd\s+\S+\s*;?|sudo|env|time|nice|command|exec|timeout\s+\S+|npx|bunx|pnpx|uvx|uv run|poetry run|pipenv run|pdm run|hatch run|rye run|pnpm exec|yarn exec|bundle exec|docker(-compose| compose) (run|exec)( -\S+| --\S+)* \S+)\s+)*/
 const SCRIPT = 'test(:[\\w:-]+|-(unit|e2e|integration|ci|all|api|ui|smoke|watch|headed))?'
 const RUNNER = new RegExp('^(' + [
   '(\\S*/)?(pytest|py\\.test)', 'python[0-9.]* -m (pytest|unittest)', 'python[0-9.]* manage\\.py test', 'tox( -e \\S*(py|test)\\S*)?(?! -e)',
@@ -26,7 +26,7 @@ function withoutDataText(command: string): string {
 export function isTestCommand(command: string): boolean {
   return withoutDataText(String(command ?? ''))
     .split(/&&|\|\||[;|&\n]/)
-    .map((part) => part.trim().replace(/^[({]\s*/, '').replace(LAUNCHER, ''))
+    .map((part) => part.trim().replace(/^[({]+\s*/, '').replace(/\s*[)}]+$/, '').replace(LAUNCHER, '').replace(/^\S*\/(?=\S)/, ''))
     .some((part) => RUNNER.test(part))
 }
 
@@ -40,14 +40,14 @@ export function isCode(path: string): boolean {
 }
 
 const DONE = /\b(done|fixed|(it |now |all )?(works|passes|passing)|tests? pass|green|resolved|completed|implemented)\b|готово|исправил[аи]?|исправлено|теперь работает|тесты проходят|тесты зел[её]ные|сделано|сделал[аи]?|починил[аи]?|реализовал[аи]?/i
-const NOT_DONE = /\b(not|n't|still|yet|ready to|will|would|can|could|should|let me|if)\b[^.!?\n]{0,25}\b(done|fixed|works?|pass(es|ing)?|resolved|completed|implemented)\b|\bnot yet\b|(не|ещё не|пока не)\s+(готово|работает|проход|исправ|сделан)|готовы ли|если/i
+const NOT_DONE = /(?:\b(?:not|still|yet|ready to|will|would|can|could|should|let me|if)\b|n't\b)[^.!?\n—–-]{0,15}\b(done|fixed|works?|pass(es|ing)?|resolved|completed|implemented)\b|\bnot yet\b|(не|ещё не|пока не)\s+(готово|работает|проход|исправ|сделан)|готовы ли|если/i
 
 export function claimsDone(answer: string): boolean {
   const text = String(answer ?? '')
   return DONE.test(text) && !NOT_DONE.test(text)
 }
 
-const FAILED_OUTPUT = /\b[1-9]\d* (failed|errors?)\b|^FAILED\b|^FAIL\b|^ERROR\b|Tests?:.*\b[1-9]\d* failed|\b[1-9]\d* failing\b/m
+const FAILED_OUTPUT = /\b[1-9]\d* (failed|errors?)\b|^FAILED\b|^FAIL\b|^ERROR(:|\s+\S+::)|Tests?:.*\b[1-9]\d* failed|\b[1-9]\d* failing\b/m
 
 export function failedRun(result: { isError?: boolean; result?: unknown; text?: string }): boolean {
   if (result.isError) return true

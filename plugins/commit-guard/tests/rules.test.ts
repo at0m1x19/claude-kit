@@ -121,3 +121,11 @@ test("fifth review: later messages override, phrases that must approve, glab -R"
   expect(approves("push", "I got this:\ngit push --set-upstream origin feat\nwhat now?")).toBe(false);
   expect(requiredApprovals("glab -R o/r mr create -t x")).toEqual(["publish"]);
 });
+
+test("seventh review: subject nouns and weak lead-ins do not approve", async () => {
+  for (const [kind, text] of [["commit", "коммит висит уже минуту"], ["push", "We need to push the release to next week"], ["push", "force push protection blocks us"]]) {
+    expect(`${kind}: ${text} → ${approves(kind, text)}`).toBe(`${kind}: ${text} → false`);
+  }
+  expect(approves("push", "we need to push it")).toBe(true);
+  expect(requiredApprovals("curl -X POST http://localhost:3000/api/graphql -d x")).toEqual([]);
+});

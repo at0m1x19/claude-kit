@@ -97,7 +97,7 @@ Limitation: Claude Code may collapse a very long paste into `[Pasted text #1]`, 
 
 ## What commit-guard does
 
-These commands are refused unless your **latest message** asks for that action:
+These commands need your approval. If your messages in the current turn ask for the action, they run; if not, you get an Allow / Deny question (with a system notification) instead of a silent block. Allow counts for the rest of that turn.
 
 | Action | Commands | Words that approve it |
 |---|---|---|
@@ -190,7 +190,7 @@ When Claude needs you to choose or decide something, it asks in Claude Code's qu
 - If an answer still ends with questions written as text, a row appears above the prompt: `Claude asked 3 questions in text  [Answer in a form]`. The button (or `/ask`) has Claude ask them again as a form. The row goes away as soon as you type your own reply.
 ## What quiet-diff does
 
-- Each edit in the chat is one dim line, `✎ edited src/app.py · +12 −3  (ctrl+o for the diff)`, instead of the full diff. `ctrl+o` (the full transcript) still shows every diff. `/quiet-diff off` brings the full diffs back.
+- Each edit in the chat is one dim line, `✎ edited src/app.py · +12 −3  (ctrl+o for the diff)`, instead of the full diff. Files changed by a shell command get the same treatment: `✎ changed a.mjs +2 −1, b.ts +5 −0`. `ctrl+o` (the full transcript) still shows every diff. `/quiet-diff off` brings the full diffs back.
 - `/branch-diff [base]` opens a side pane with everything not yet pushed: the commits, the per-file stats and the full diff against the upstream branch (or `origin/main`), uncommitted changes included. Page with the buttons; `⟳ reload` refreshes it. The pane is not sent to Claude, so it costs no tokens.
 - Claude Code's own `/diff` shows uncommitted changes and per-turn diffs; `/branch-diff` is for the whole branch before a push.
 

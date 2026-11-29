@@ -5,7 +5,7 @@ const COMMIT_SUBS = new Set(["commit", "commit-tree", "merge", "rebase", "reset"
 const ABORT_ONLY = new Set(["--abort", "--quit", "--skip"]);
 const TAG_LISTING = /^(-l|--list|-n\d*|--contains|--no-contains|--merged|--no-merged|--points-at|--sort(=.*)?|--format(=.*)?|-v|--verify|--column|--no-column|-i|--ignore-case)$/;
 const GH_PUBLISH = {
-  pr: new Set(["create", "comment", "review", "edit", "close", "reopen", "ready", "lock", "unlock"]),
+  pr: new Set(["create", "comment", "review", "edit", "close", "reopen", "ready", "lock", "unlock", "revert", "update-branch"]),
   issue: new Set(["create", "comment", "edit", "close", "reopen", "delete", "transfer", "lock", "unlock", "pin", "unpin"]),
   gist: new Set(["create", "edit", "delete"]),
   release: new Set(["edit", "upload", "delete", "delete-asset"]),
@@ -16,7 +16,7 @@ const GH_PUBLISH = {
   variable: new Set(["set", "delete"]),
   label: new Set(["create", "edit", "delete", "clone"]),
 };
-const FORGE_API = /(api\.github\.com|github\.com\/api|gitlab\.[^/\s]*\/api|\/api\/v4\/projects)/i;
+const FORGE_API = /(api\.github\.com|github\.com\/api|gitlab\.[^/\s]*\/api|\/\/[^/\s]*(github|gitlab|ghe|git\.)[^/\s]*\/api\/(v[34]\/|graphql))/i;
 
 function aliasExpanded(args) {
   const { sub, rest } = gitSubcommand(args);
@@ -40,14 +40,16 @@ function glabAction(args) {
 }
 
 function looksLikeRef(a) {
-  return /^(HEAD|@)([~^]\d*|@\{[^}]*\})+$/.test(a) || /^(ORIG_HEAD|FETCH_HEAD|MERGE_HEAD)$/.test(a)
-    || (/^[0-9a-f]{6,40}$/.test(a) && /\d/.test(a)) || /^(origin|upstream)\/[\w./-]+$/.test(a) || /^(main|master|develop|trunk)$/.test(a);
+  return /^(HEAD|@)([~^]\d*|@\{[^}]*\})+$/.test(a) || /^@\{[^}]+\}$/.test(a) || /^(ORIG_HEAD|FETCH_HEAD|MERGE_HEAD)$/.test(a)
+    || (/^[0-9a-f]{6,40}$/.test(a) && /\d/.test(a)) || /^(origin|upstream)\/[\w./-]+$/.test(a) || /^(main|master|develop|trunk)$/.test(a)
+    || /^v\d+(\.\d+)*$/.test(a);
 }
 
 function gitAction(args) {
   const aliased = aliasExpanded(args);
   const { sub, rest } = gitSubcommand(aliased);
   if (sub === "push") return rest.some((a) => a === "--dry-run" || a === "-n") ? null : "push";
+  if ((sub === "subtree" || sub === "lfs") && rest[0] === "push") return "push";
   if (sub === "pull") return rest.some((a) => /^(--rebase(=.*)?|-r|--no-ff)$/.test(a)) ? "commit" : null;
   if (sub === "branch" && rest.some((a) => /^-[a-zA-Z]*[fMC]/.test(a) || a === "--force")) return "commit";
   if ((sub === "checkout" && rest.includes("-B")) || (sub === "switch" && rest.some((a) => /^-[a-zA-Z]*C/.test(a) || a === "--force-create"))) return "commit";
@@ -99,26 +101,30 @@ export function requiredApprovals(command) {
 
 const L = "a-zа-яё";
 const VERBS = {
-  commit: new RegExp(`(?<![${L}-])((make|do|create)\\s+(a|the)\\s+commit|commit)(?![${L}-])(?!\\s+(message|messages|msg|hooks?|hash|history|log|id|sha|author|date|title|body|style|convention|template)s?\\b)(?!\\s+to\\s+(one|an?|this|that|the|a single)\\s+(approach|plan|idea|design|decision|direction|path|course|solution|option)\\b)`, "gi"),
-  push: new RegExp(`(?<![${L}-])push(?![${L}-])(?!\\s+(notifications?|events?|tokens?|service|messages?|api|subscriptions?)\\b)(?!\\s+back\\b(?!\\s+to\\s+(origin|upstream|remote|github|gitlab|main|master)\\b))`, "gi"),
-  publish: new RegExp(`(?<![${L}-])(post|publish|send it|(create|open|make|raise|file)\\s+(a\\s+|the\\s+)?(pr|pull request|issue))(?![${L}-])(?!\\s+(request|requests|processing|mortem|body|data|method|handler|endpoint|step|job|script|hook|template|description|title|checklist)s?\\b)(?!\\s+(a|an|the|this)\\s+(\\w+\\s+)?requests?\\b)(?!\\s+to\\s+\\/)`, "gi"),
+  commit: new RegExp(`(?<![${L}-])((make|do|create)\\s+(a|the)\\s+commit|commit)(?![${L}-])(?!\\s+(message|messages|msg|hooks?|hash|history|log|id|sha|author|date|title|body|style|convention|template|transactions?|tx|session|savepoint)s?\\b)(?!\\s+the\\s+(transaction|session|savepoint|tx)\\b)(?!\\s+to\\s+(one|an?|this|that|the|a single)\\s+(approach|plan|idea|design|decision|direction|path|course|solution|option)\\b)`, "gi"),
+  push: new RegExp(`(?<![${L}-])(force[- ])?push(?![${L}-])(?!\\s+(notifications?|events?|tokens?|service|messages?|api|subscriptions?|protection|rules?|settings?|policy|policies|hooks?)\\b)(?!\\s+back\\b(?!\\s+to\\s+(origin|upstream|remote|github|gitlab|main|master)\\b))(?!\\s+(the\\s+)?(value|values|item|items|element|elements|button|buttons|entry|node|frame|state|onto|into)\\b)`, "gi"),
+  publish: new RegExp(`(?<![${L}-])(post|publish|send it|submit\\s+(a\\s+)?(draft\\s+)?(pr|pull request)|(create|make|raise|file)\\s+(a\\s+|the\\s+)?(draft\\s+)?(pr|pull request|issue)|open\\s+(a\\s+|an\\s+)(draft\\s+)?(pr|pull request|issue)|open\\s+(pr|pull request)(?=\\s*$|\\s+(for|with|to|against)\\b))(?![${L}-])(?!\\s*\\/)(?!\\s+(request|requests|processing|mortem|body|data|method|handler|endpoint|step|job|script|hook|template|description|title|checklist)s?\\b)(?!\\s+(a|an|the|this)\\s+(\\w+\\s+)?(requests?|form|payload|data|value|message|event|json|body)\\b)(?!\\s+to\\s+\\/)(?!\\s+(it\\s+)?to\\s+(the\\s+)?(backend|server|api|endpoint|client|function|method|db|database|queue|worker)\\b)`, "gi"),
 };
 const RU = {
-  commit: /(?<![а-яё])(закоммит(ь|ьте|им)|коммит(ь|ьте|ни|ните)|зафиксируй(те)?(?=[\s.!]*$|\s+(изменения|правки|это|всё|все|результат|работу))|(с|)делай(те)?\s+коммит|(давай(те)?|можешь|можете|сможешь)\s+(за)?коммит\S*)(?![а-яё])/gi,
-  push: /(?<![а-яё])(запуш(ь|ьте|им|ни|и|ите)?|пуш(ь|ьте|ни|ните)?|(давай(те)?|можешь|можете|сможешь)\s+(за)?пуш\S*)(?![а-яё-])/gi,
-  publish: /(?<![а-яё])(запости(те)?|опубликуй(те)?|публикуй(те)?|отправь(те)?\s+(pr|пр|пулл?\s*-?\s*реквест|ревью|review|коммент\S*)|оставь(те)?\s+(ревью|review|коммент\S*)|(создай|открой|сделай)(те)?\s+(pr|пр|пулл?\s*-?\s*реквест|пиар))(?![а-яё])/gi,
+  commit: /(?<![а-яё])(закоммит(ь|ьте|им)|коммит(ь|ьте|ни|ните)|зафиксируй(те)?(?=[\s.!]*$|\s+(изменения|правки|это|всё|все|результат|работу))|(с|)делай(те)?\s+коммит|создай(те)?\s+коммит|(давай(те)?|можешь|можете|сможешь|надо|нужно|можно|пора)\s+(за)?коммит\S*|коммит)(?![а-яё])/gi,
+  push: /(?<![а-яё])(запуш(ь|ьте|им|ни|и|ите|ить)?|пуш(ь|ьте|ни|ните)?|(с|)делай(те)?\s+пуш|(давай(те)?|можешь|можете|сможешь|надо|нужно|можно|пора)\s+(за)?пуш\S*)(?![а-яё-])/gi,
+  publish: /(?<![а-яё])(запости(те)?|опубликуй(те)?|публикуй(те)?|отправь(те)?\s+(pr|пр|пулл?\s*-?\s*реквест|ревью|review|коммент\S*)|оставь(те)?\s+(ревью|review|коммент\S*)|(создай|открой|сделай|заведи)(те)?\s+(pr|пр|пулл?\s*-?\s*реквест|пиар))(?![а-яё])/gi,
 };
-const LEAD_IN = /(?:[,;:&+/—–-]|(?:^|\s)(?:and|then|also|but|please|pls|plz|now|just|ok|okay|yes|yep|yeah|sure|alright|lgtm|go ahead and|go ahead|let'?s|you can|can you|could you|would you|will you|feel free to|git|run git|approve|approved|и|но|а|потом|затем|тогда|теперь|ок|окей|да|давай|можешь|можно|пожалуйста))$/i;
+const LEAD_IN = /(?:[,;:&+/—–-]|(?:^|\s)(?:and|then|also|but|please|pls|plz|now|just|ok|okay|yes|yep|yeah|sure|alright|lgtm|go ahead and|go ahead|let'?s|you can|you may|can you|could you|would you|will you|feel free to|i want you to|i'?d like you to|make sure to|be sure to|remember to|don'?t forget to|we should|you should|need to|have to|go|run|do|git|run git|approve|approved|и|но|а|потом|затем|тогда|теперь|ок|окей|да|давай|можешь|можно|пожалуйста|не забудь|надо|нужно))$/i;
 const NEG_EN = /\b(not|don'?t|do not|never|no|no need to|without|hold off( on)?|wait (with|on|before)|avoid|stop|before you|until)\b[^.!?]*$/i;
 const NEG_RU = /(^|[^а-яё])(не|нельзя|без|пока не|рано|подожди(те)?|стоп|не надо|не нужно|не стоит|пока что не)(?![а-яё])[^.!?]*$/i;
-const NOUN_NEXT = /^\s*([0-9a-f]{6,40}\b|(is|was|are|were|has|had|failed|fails|broke|breaks|broken|doesn'?t|didn'?t|isn'?t|wasn'?t|won'?t|упал\S*|сломал\S*|не прош\S*|прош[её]л|был\S*|уведомл\S*|событ\S*|нотиф\S*|сообщ\S*)(?![a-zа-яё]))/i;
-const DEFERRED = /(?<![a-zа-яё])(later|tomorrow|tonight|until|unless|не|нельзя|рано|позже|завтра)(?![a-zа-яё])|запрещ/i;
+const REMINDER = /\b(don'?t forget to|remember to)\s*$|(^|\s)не забудь(те)?\s*$/i;
+const NOUN_NEXT = /^\s*([0-9a-f]{6,40}\b|(is|was|are|were|has|had|failed|fails|broke|breaks|broken|doesn'?t|didn'?t|isn'?t|wasn'?t|won'?t|returns?|hangs?|takes?|times? out|упал\S*|сломал\S*|не прош\S*|прош[её]л|был\S*|уведомл\S*|событ\S*|нотиф\S*|сообщ\S*)(?![a-zа-яё]))/i;
+const DEFERRED = /(?<![a-zа-яё])(later|tomorrow|tonight|until|unless|afterwards|no(?!\s+need)|not( yet| now)?|myself|не|нельзя|рано|позже|завтра|потом)(?![a-zа-яё])|запрещ|я сам|сам сделаю|сделаю сам|\bafter (i|we|you)\b|\bwhen i (say|tell)\b/i;
 const WRONG_SENSE = {
   commit: null,
-  push: /(?<![a-z])(into|onto)(?![a-z])/i,
-  publish: /(?<![a-zа-яё])(here|in (the )?chat|to me|in (the )?code|in (the )?browser|в чат\S*|сюда|мне|в коде|в браузере)(?![a-zа-яё])/i,
+  push: /(?<![a-z])(into|onto|to (the )?(array|stack|list|queue|buffer|vector|heap|map))(?![a-z])/i,
+  publish: /(?<![a-zа-яё])(here|in (the )?chat|to me|in (the )?code|in (the )?browser|в чат\S*|сюда|мне|в коде|в браузере|над|в функции|к функции|в файле)(?![a-zа-яё])/i,
 };
-const STATE_AFTER = /(?<![а-яё])(сломал\S*|лома\S*|пада\S*|упал\S*|работал\S*|работает|работать|не работ\S*)(?![а-яё])/i;
+const STATE_AFTER = /(?<![а-яё])(сломал\S*|лома\S*|пада\S*|упал\S*|работал\S*|работает|работать|не работ\S*|сделаю|сделаем|сам|сама|сами)(?![а-яё])/i;
+const GIT_PROSE = /(?<![a-z])(returns?|hangs?|takes?|fails?|failed|failing|works?|worked|is|was|does|did|doesn'?t|didn'?t|error|errors|with|when|because|for|how|after|before|why|times?|gives?|throws?|asks?)(?![a-z])/i;
+const WEAK_LEAD_IN = /(^|\s)(need to|have to|we should|you should|go|force)$/i;
+const WEAK_OBJECT = /^\s*($|[.!,;]|(it|this|that|these|them|everything|now|please)\b|(the|my|our|your)\s+(changes|branch|commit|commits|fix|fixes|work|code|tag|tags)\b|(to\s+)?(origin|upstream|remote|main|master|github|gitlab)\b|-)/i;
 const POLITE_QUESTION = /^(please\s+)?(can|could|would|will) you\b|^(можешь|можете|сможешь|не мог бы|не могли бы)/i;
 const LIST_ITEM = /^\s*([-*•+]|\d+[.)])\s/;
 const CONJUNCTION = /\s(and|и|&|\+|then|потом|затем|а потом|but|но)\s/i;
@@ -144,20 +150,27 @@ function clauseApproves(kind, clause, pasted) {
     const before = text.slice(0, m.index).trim();
     const after = text.slice(m.index + m[0].length);
     const own = after.split(CONJUNCTION)[0];
-    if (NEG_EN.test(before) || NEG_RU.test(before) || NOUN_NEXT.test(after) || DEFERRED.test(own)) return false;
+    const plain = before.replace(REMINDER, "");
+    if (NEG_EN.test(plain) || NEG_RU.test(plain) || NOUN_NEXT.test(after) || DEFERRED.test(own)) return false;
     return !WRONG_SENSE[kind]?.test(own);
   };
+  if (kind === "publish" && /^(pr|mr)$/i.test(text.trim())) return true;
   for (const m of text.matchAll(RU[kind])) {
     const before = text.slice(0, m.index).trim();
-    const bare = /^пуш$/i.test(m[0]);
-    if (bare && (!(before === "" || LEAD_IN.test(before)) || STATE_AFTER.test(text.slice(m.index + m[0].length)))) continue;
+    const bare = /^(пуш|коммит)$/i.test(m[0]);
+    const rest = text.slice(m.index + m[0].length).trim();
+    if (bare && (!(before === "" || LEAD_IN.test(before)) || STATE_AFTER.test(rest))) continue;
+    if (/^коммит$/i.test(m[0]) && rest !== "" && !/^(и|,)?\s*(за)?пуш/i.test(rest)) continue;
     if (hit(m)) return true;
   }
   for (const m of text.matchAll(VERBS[kind])) {
     const before = text.slice(0, m.index).trim();
     const after = text.slice(m.index + m[0].length).split(CONJUNCTION)[0];
-    if (pasted && /(^|\s)git$/i.test(before) && /\S/.test(after.replace(/[.!]/g, ""))) continue;
-    if ((before === "" || LEAD_IN.test(before)) && hit(m)) return true;
+    if (/(^|\s)git$/i.test(before) && /\S/.test(after.replace(/[.!]/g, "")) && (pasted || GIT_PROSE.test(after))) continue;
+    const pre = before.replace(/(^|\s)(run\s+)?git$/i, "").trim();
+    if (/(^|\s)git$/i.test(before) && pre !== "" && !LEAD_IN.test(pre)) continue;
+    const weak = WEAK_LEAD_IN.test(before) && !WEAK_OBJECT.test(after);
+    if ((before === "" || LEAD_IN.test(before)) && !weak && hit(m)) return true;
   }
   return false;
 }
@@ -179,13 +192,21 @@ const MENTION = {
   push: /push|пуш/i,
   publish: /\bpost\b|publish|\bpr\b|pull request|запост|опубликуй|пулл?\s*-?\s*реквест/i,
 };
-const RETRACT = /\b(not|don'?t|do not|never|no|wait|stop|hold (on|off)|cancel|later|tomorrow|until)\b|(?<![а-яё])(не|подожди\S*|стоп|отмен\S*|рано|позже|завтра)(?![а-яё])/i;
+const RETRACT = /\b(not|don'?t|do not|never|no|wait|stop|hold|skip|cancel|later|tomorrow|until|myself)\b|(?<![а-яё])(не|подожди\S*|стоп|отмен\S*|отбой|рано|позже|завтра|сам|сама)(?![а-яё])/i;
+const STOP_ONLY = /^\s*(no,?\s*)?(wait|stop|hold on|hold it|cancel( that)?|no|nope|never ?mind|стоп|стой|нет|подожди|отмена|отбой)[\s,.!]*(wait|stop|стой|нет|подожди)?[\s,.!]*$/i;
+const NOUN_MENTION = {
+  commit: /commits?\s+(message|msg|hook|hash|history|log|title|body)/i,
+  push: /push\s+(notification|event)/i,
+  publish: /^$/,
+};
 
 /** true when a message asks for the action, false when it holds it back, null when it is silent. */
 export function decision(kind, text) {
   if (approves(kind, text)) return true;
   const own = ownWords(text);
-  return MENTION[kind].test(own) && RETRACT.test(own) ? false : null;
+  if (STOP_ONLY.test(own)) return false;
+  const held = own.split(/[.,;!?\n]+/).some((c) => MENTION[kind].test(c) && RETRACT.test(c) && !NOUN_MENTION[kind].test(c));
+  return held ? false : null;
 }
 
 /** The newest message that speaks about the action decides it. */
@@ -213,6 +234,7 @@ export function textProblems(message, command = message) {
 
 const GIT_MESSAGE = /^(-m|--message|-[a-zA-Z]*m)$/;
 const GH_MESSAGE = /^(-t|--title|-b|--body|--notes|-n)$/;
+const GLAB_MESSAGE = /^(-t|--title|-d|--description|-m|--message)$/;
 const ATTACHED = /^(?:-[a-zA-Z]*m(?=\S)|--message=|--title=|--body=|--notes=)(.+)$/s;
 const GH_ATTACHED = /^(?:-[bt](?=\S))(.+)$/s;
 const FIELD = /^(-f|-F|--field|--raw-field)$/;
@@ -222,13 +244,14 @@ const FIELD_ATTACHED = /^(?:-[fF]|--field=|--raw-field=)((body|title|message)=.+
 export function outgoingText(command) {
   const parts = [];
   for (const seg of segments(String(command ?? ""))) {
-    if (seg.cmd !== "git" && seg.cmd !== "gh" && !HTTP_CLIENTS.has(seg.cmd)) continue;
+    if (seg.cmd !== "git" && seg.cmd !== "gh" && seg.cmd !== "glab" && !HTTP_CLIENTS.has(seg.cmd)) continue;
     const { sub, rest } = seg.cmd === "git" ? gitSubcommand(seg.args) : { sub: "", rest: seg.args };
     if (seg.cmd === "git" && !["commit", "tag", "notes", "merge", "revert"].includes(sub)) continue;
-    const flag = seg.cmd === "git" ? GIT_MESSAGE : GH_MESSAGE;
+    const flag = seg.cmd === "git" ? GIT_MESSAGE : seg.cmd === "glab" ? GLAB_MESSAGE : GH_MESSAGE;
     rest.forEach((a, i) => {
       const prev = rest[i - 1] ?? "";
-      if (flag.test(prev) || (FIELD.test(prev) && /^(body|title|message)=/.test(a)) || /^(-d|--data|--json)$/.test(prev)) parts.push(a);
+      if (flag.test(prev) || (FIELD.test(prev) && /^(body|title|message)=/.test(a)) || /^(-d|--data|--data-raw|--data-binary|--json)$/.test(prev)) parts.push(a);
+      if (/^--(data-raw|data|json)=/.test(a)) parts.push(a.replace(/^--[\w-]+=/, ""));
       const attached = ATTACHED.exec(a) ?? (seg.cmd === "gh" ? GH_ATTACHED.exec(a) ?? FIELD_ATTACHED.exec(a) : null);
       if (attached) parts.push(attached[1]);
     });
@@ -236,8 +259,10 @@ export function outgoingText(command) {
   const { flat, bodies } = extractHeredocs(String(command ?? ""));
   const top = splitParts(flat);
   top.forEach((p, i) => {
-    if (!/\b(git|gh)\b/.test(p.text)) return;
-    const fed = [p.text, i > 0 && top[i - 1].sep === "|" ? top[i - 1].text : ""].join(" ");
+    if (!/\b(git|gh|glab)\b/.test(p.text)) return;
+    const feeder = i > 0 && top[i - 1].sep === "|" ? top[i - 1].text : "";
+    if (/^\s*(echo|printf)\b/.test(feeder)) parts.push(feeder);
+    const fed = [p.text, feeder].join(" ");
     for (const m of fed.matchAll(/<<heredoc(\d+)/g)) parts.push(bodies[Number(m[1])] ?? "");
   });
   return parts.join("\n");

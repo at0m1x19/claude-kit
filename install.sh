@@ -21,7 +21,7 @@ for arg in "$@"; do
   case "$arg" in
     --no-statusline) DO_STATUS=0 ;;
     --no-mods|--no-guard) DO_GUARD=0 ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -62,6 +62,8 @@ if [ $DO_STATUS -eq 1 ]; then
   SCRIPT="$KIT_DIR/statusline/statusline.sh"
   LINK="$CLAUDE_DIR/statusline.sh"
   chmod +x "$SCRIPT"
+  [ -s "$SETTINGS" ] || echo '{}' > "$SETTINGS"
+  jq -e 'type == "object"' "$SETTINGS" >/dev/null 2>&1 || die "$SETTINGS is not a JSON object; fix it and run again"
   if [ "$(readlink "$LINK" 2>/dev/null || true)" != "$SCRIPT" ]; then
     if [ -e "$LINK" ] || [ -L "$LINK" ]; then
       mv "$LINK" "$LINK.bak.$STAMP"
@@ -69,8 +71,6 @@ if [ $DO_STATUS -eq 1 ]; then
     fi
     ln -s "$SCRIPT" "$LINK"
   fi
-  [ -s "$SETTINGS" ] || echo '{}' > "$SETTINGS"
-  jq -e 'type == "object"' "$SETTINGS" >/dev/null 2>&1 || die "$SETTINGS is not a JSON object; fix it and run again"
   CURRENT=$(jq -r '.statusLine.command // ""' "$SETTINGS")
   # shellcheck disable=SC2088  # compares the literal string stored in settings.json
   if [ "$CLAUDE_DIR" = "$HOME/.claude" ]; then STATUS_CMD="~/.claude/statusline.sh"; else STATUS_CMD="'$LINK'"; fi

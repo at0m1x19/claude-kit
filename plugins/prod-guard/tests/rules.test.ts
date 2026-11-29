@@ -231,3 +231,21 @@ test("fifth review: find -exec rm with negation, -o, -prune or a home/root start
   }
   expect(run("find . -name __pycache__ -exec rm -rf {} +", { cwd: "/work/repo" })).toBe("allow");
 });
+
+test("sixth review: comments, $() inside words, path-qualified wrappers", async () => {
+  for (const c of ["# don't use --force unless needed\ngit push --force origin main", "LAST=$(git log -1 --format=%H) git push --force origin main",
+    "D=$(date -u '+%Y %m') rm -rf ~", "/usr/bin/sudo rm -rf ~", "/usr/bin/env bash -c 'rm -rf ~'"]) {
+    expect(`${c} → ${run(c, { cwd: "/work/repo" })}`).toBe(`${c} → deny`);
+  }
+  for (const c of ["git checkout main 2>&1 | tail -3", "pytest tests/deploy/test_prod.py", "npm audit --production"]) {
+    expect(`${c} → ${run(c, { cwd: "/work/repo" })}`).toBe(`${c} → allow`);
+  }
+});
+
+test("seventh review: deploy scripts by path, workspace scripts, psql writes, temp-safe find -delete", async () => {
+  for (const c of ["python deploy.py prod", "bash scripts/deploy.sh prod", "ansible-playbook playbooks/prod.yml", "docker push registry.io/app:prod",
+    "yarn workspace api run deploy:prod", "psql -h prod-db -c '\\copy users from users.csv'", "find . -type f -delete"]) {
+    expect(`${c} → ${run(c, { cwd: "/work/repo" })}`).toBe(`${c} → ask`);
+  }
+  for (const c of ["find dist -delete", "yamllint deploy/prod/values.yaml"]) expect(`${c} → ${run(c, { cwd: "/work/repo" })}`).toBe(`${c} → allow`);
+});

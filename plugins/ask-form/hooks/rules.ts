@@ -23,7 +23,7 @@ export function textQuestions(answer: string): string[] {
       inCode = !inCode
       return
     }
-    if (inCode || t.startsWith('>') || t.startsWith('|') || i < lines.length - TAIL_LINES) return
+    if (inCode || /^[>|#]/.test(t) || i < lines.length - TAIL_LINES) return
     const plain = t.replace(/^([-*+]|\d+[.)])\s+/, '').replace(/[*_`]/g, '').trim()
     if (/\?\s*\)?$/.test(plain) && plain.length > 3 && !/^https?:\/\//.test(plain)) found.push(plain)
   })

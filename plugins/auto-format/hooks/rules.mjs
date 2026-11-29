@@ -24,7 +24,7 @@ function stripMarkers(t) {
 }
 
 const TRIPLE = ['"""', "'''"];
-const SHELLISH = new Set(["sh", "bash", "zsh"]);
+const SHELLISH = new Set(["sh", "bash", "zsh", "tf", "rb", "dockerfile", "makefile", "mk"]);
 const CONFIGISH = new Set(["yaml", "yml", "toml", "ini", "conf", "cfg"]);
 
 const REGEX_LITERAL = /(^|[=(,;:!&|?{[+\-*%~^<>]|\breturn|\btypeof)\s*\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])+\/[dgimsuvy]*/g;
@@ -42,7 +42,7 @@ function lineComments(lines, style, e) {
   const out = [];
   const closesLater = new Array(lines.length).fill(false);
   for (let i = lines.length - 1, open = false; i >= 0; i -= 1) {
-    if (lines[i].includes("*/")) open = true;
+    if (withoutStrings(lines[i]).includes("*/")) open = true;
     if (/\/\*/.test(withoutStrings(lines[i]))) open = false;
     closesLater[i] = open;
   }
@@ -85,7 +85,7 @@ function lineComments(lines, style, e) {
         const doc = /<<-?\s*['"]?([A-Za-z_]\w*)['"]?/.exec(withoutStrings(t).includes("<<") ? t : "");
         if (doc) heredoc = doc[1];
       }
-      if ((e === "yaml" || e === "yml") && /:\s*[|>][-+0-9]*\s*$/.test(t)) blockIndent = indent;
+      if ((e === "yaml" || e === "yml") && /(:|^-)\s*[|>][-+0-9]*\s*$/.test(t)) blockIndent = indent;
       return;
     }
     if (inTemplate) {
