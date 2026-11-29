@@ -109,6 +109,8 @@ test("git: deleting branches and discarding work", async () => {
   expect(run("git push origin :main")).toBe("deny");
   expect(run("git push origin :feature/old")).toBe("ask");
   expect(run("git push --mirror origin")).toBe("deny");
+  expect(run("git push --m origin")).toBe("deny");
+  expect(run("git push --b -f origin")).toBe("deny");
   expect(run("git push -o ci.skip -f origin main")).toBe("deny");
   expect(run("git push -u origin feature/x")).toBe("allow");
   expect(run("git branch -D main")).toBe("ask");
@@ -119,6 +121,32 @@ test("git: deleting branches and discarding work", async () => {
   expect(run("git restore src/")).toBe("ask");
   expect(run("git stash drop")).toBe("ask");
   expect(run("git stash")).toBe("allow");
+  expect(run("git clean --f")).toBe("ask");
+  expect(run("git reset --h")).toBe("ask");
+  expect(run("git checkout --f main")).toBe("ask");
+});
+
+test("git branch: force delete asks in every spelling, safe forms pass", async () => {
+  for (const c of [
+    "git branch -D feature/old",
+    "git branch --delete --force feature/old",
+    "git branch --force --delete feature/old",
+    "git branch -d -f feature/old",
+    "git branch -d --force feature/old",
+    "git branch --delete -f feature/old",
+    "git branch -Df feature/old",
+    "git branch -fD feature/old",
+    "git branch --del --forc feature/old",
+    "git branch --d --force feature/old",
+    "git branch --d -f feature/old",
+    "git -C path branch -D x",
+    "git --no-pager -c core.pager=cat branch -D x",
+  ]) {
+    expect(`${c} → ${run(c)}`).toBe(`${c} → ask`);
+  }
+  for (const c of ["git branch -d feature/old", "git branch", "git branch -a", "git branch -m old new", "git branch --list"]) {
+    expect(`${c} → ${run(c)}`).toBe(`${c} → allow`);
+  }
 });
 
 test("rm: absolute paths outside the session folder are not safe", async () => {
