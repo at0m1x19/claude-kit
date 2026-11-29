@@ -79,6 +79,11 @@
       "name": "loop-breaker",
       "source": "./plugins/loop-breaker",
       "description": "Notices when Claude re-runs the same failing command or undoes its own edits, tells it to stop and rethink, and notifies you."
+    },
+    {
+      "name": "review-brake",
+      "source": "./plugins/review-brake",
+      "description": "Stops review-fix loops: after several review rounds, or two reviews in a row that find regressions, it asks you before another review or more patching, and has Claude step back and rethink."
     }
   ]
 }

@@ -11,5 +11,6 @@
     ".next", ".nuxt", ".turbo", ".cache", ".parcel-cache", "target", "tmp", "/private/tmp", "/var/folders", "$TMPDIR"
   ],
   "doneNotify": { "afterSeconds": 30 },
-  "autoFormat": { "format": true, "commentRules": true }
+  "autoFormat": { "format": true, "commentRules": true },
+  "reviewBrake": { "maxRounds": 3 }
 }

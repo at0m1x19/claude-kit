@@ -1,0 +1,9 @@
+{
+  "name": "review-brake",
+  "version": "0.1.0",
+  "description": "Stops review-fix loops: after several review rounds, or two reviews in a row that find regressions, it asks you before another review or more patching, and has Claude step back and rethink.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "review", "agents"],
+  "types": "./types/index.d.ts"
+}

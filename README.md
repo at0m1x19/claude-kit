@@ -18,6 +18,7 @@ A personal kit for Claude Code:
 - **test-integrity**: asks before Claude makes a test pass by weakening it.
 - **verify-gate**: a "Run the tests" button when Claude says it is done but nothing proves it.
 - **loop-breaker**: stops Claude when it re-runs the same failing command or undoes its own edits.
+- **review-brake**: stops review-and-fix loops that keep finding regressions, and has Claude rethink the approach.
 
 Tested on Claude Code 2.1.332. The mods need version 2.1.287 or newer (`claude update`).
 
@@ -220,6 +221,15 @@ The button asks Claude to run the tests that cover those files and fix what fail
 
 Both reset when you send a message.
 
+
+## What review-brake does
+
+It counts review rounds in a session (an agent whose task mentions review, ревью or audit) and reads each review's report: one that says "regression", "регрессия" or "not ready" counts as a round that found regressions.
+
+- After two reviews in a row found regressions, the next time Claude starts patching code you get a question: **Continue** or **Stop and rethink**.
+- From round 4 (`"reviewBrake": { "maxRounds": 3 }` in `~/.claude/claude-kit.json`), or after two bad rounds in a row, starting another review asks the same question.
+- **Stop and rethink** tells Claude not to start another review or keep patching, but to write a short retrospective: what keeps coming back, why the fixes cause regressions, and two or three different approaches (narrow the scope, simplify or remove the fragile part, pin behaviour with tests first, accept a documented limitation), then ask you which one to take.
+- From round 2 a line above the prompt shows the count: `Review round 5 · 3 in a row found regressions · /reviews`. `/reviews` lists the rounds; `/reviews reset` starts over. `/clear` resets it too.
 ## Status line
 
 ```
@@ -243,7 +253,7 @@ echo '{}' | ./statusline/statusline.sh          # status line on empty input
 ## Uninstall
 
 ```bash
-for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form quiet-diff test-integrity verify-gate loop-breaker; do
+for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form quiet-diff test-integrity verify-gate loop-breaker review-brake; do
   claude plugin uninstall "$p@gr-kit"
 done
 claude plugin marketplace remove gr-kit
