@@ -19,6 +19,7 @@ A personal kit for Claude Code:
 - **verify-gate**: a "Run the tests" button when Claude says it is done but nothing proves it.
 - **loop-breaker**: stops Claude when it re-runs the same failing command or undoes its own edits.
 - **review-brake**: stops review-and-fix loops that keep finding regressions, and has Claude rethink the approach.
+- **/grill-me**: a skill that interviews you about a plan or design until every decision is settled.
 
 Tested on Claude Code 2.1.332. The mods need version 2.1.287 or newer (`claude update`).
 
@@ -35,8 +36,9 @@ What `install.sh` does (safe to run again; it updates what is already installed)
 1. Creates `~/.claude/claude-kit.json` from `config.example.json` if the file does not exist yet. These are per-machine settings and are not tracked in git.
 2. Symlinks `~/.claude/statusline.sh` to the script in the repo and sets `statusLine` in `~/.claude/settings.json`. The old settings file is saved as `settings.json.bak.*`, and an existing `statusline.sh` of your own is moved to `statusline.sh.bak.*`.
 3. Adds the repo folder as the `gr-kit` marketplace and installs every mod from it (`prod-guard@gr-kit`, `reply-quote@gr-kit`, ...). To skip one, uninstall it afterwards: `claude plugin uninstall <mod>@gr-kit`. Running the installer again updates the mods you have and does not bring back the ones you removed (it keeps the list in `~/.claude/claude-kit-installed.txt`).
+4. Symlinks every folder in `skills/` to `~/.claude/skills/<name>`, so `/grill-me` works without a plugin prefix. If `~/.claude/skills/<name>` already holds something that is not a link to this repo, it is left alone and you get a warning.
 
-Flags: `--no-statusline` (mods only), `--no-mods` (status line only).
+Flags: `--no-statusline` (no status line), `--no-mods` (no mods), `--no-skills` (no skills). They combine.
 
 Requires `jq` (macOS 15+ ships it; otherwise `brew install jq`) and `claude` on your PATH.
 
@@ -231,6 +233,14 @@ It counts review rounds in a session: subagents started from the main conversati
 - **Stop and rethink** tells Claude not to start another review or keep patching, but to write a short retrospective: what keeps coming back, why the fixes cause regressions, and two or three different approaches (narrow the scope, simplify or remove the fragile part, pin behaviour with tests first, accept a documented limitation), then ask you which one to take. Closing the question stops too; text typed instead goes to Claude.
 - From round 2 a line above the prompt shows the count: `Review round 5 · 3 in a row found regressions · /reviews`. `/reviews` lists the rounds; `/reviews reset` starts over. `/clear` resets it too.
 
+## What /grill-me does
+
+`/grill-me` makes Claude interview you about a plan or design until every branch of the decisions is settled. It asks in rounds: each round holds the questions that can be answered now, each with Claude's recommended answer, and Claude looks up facts itself instead of asking you. It does nothing with the plan until you agree the picture is complete. Call it before a large task, when the plan is still in your head.
+
+Claude does not start it on its own. `/grill-me` hands over to the `grilling` skill, which is installed next to it. Claude can start `grilling` by itself when you ask to be grilled.
+
+Both are frozen copies of [mattpocock/skills](https://github.com/mattpocock/skills) (MIT). The commit they were taken from and the license are in [`skills/README.md`](skills/README.md). They change only when you update them in this repo.
+
 ## Status line
 
 ```
@@ -253,7 +263,10 @@ echo '{}' | ./statusline/statusline.sh          # status line on empty input
 
 ## Uninstall
 
+Run from the repo folder:
+
 ```bash
+kit=$(pwd -P)
 for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form quiet-diff test-integrity verify-gate loop-breaker review-brake; do
   claude plugin uninstall "$p@gr-kit"
 done
@@ -261,6 +274,10 @@ claude plugin marketplace remove gr-kit
 dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 jq 'del(.statusLine)' "$dir/settings.json" > "$dir/settings.json.new" && cat "$dir/settings.json.new" > "$dir/settings.json" && rm "$dir/settings.json.new"
 rm "$dir/statusline.sh" "$dir/claude-kit-installed.txt"
+for s in "$kit"/skills/*/; do
+  link="$dir/skills/$(basename "$s")"
+  [ -L "$link" ] && [ "$(cd "$link" 2>/dev/null && pwd -P)" = "$kit/skills/$(basename "$s")" ] && rm "$link"
+done
 ```
 
 ## If a mod does not load
