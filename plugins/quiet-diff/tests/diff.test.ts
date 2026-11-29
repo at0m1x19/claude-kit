@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { expect, test } from 'claude-code/testing'
-import { counts, lineKind, summary } from '../hooks/rules'
+import { bashCounts, bashSummary, counts, lineKind, summary } from '../hooks/rules'
 
 const editOutput = { filePath: '/repo/src/app.py', oldString: 'a', newString: 'b', originalFile: 'a', userModified: false, replaceAll: false,
   structuredPatch: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 3, lines: [' ctx', '-old', '+new', '+more'] }] }
@@ -42,4 +42,15 @@ test('an edit result draws as one line, and in full under ctrl+o', async ($, on)
 
 test('a new two-line file counts two lines', async () => {
   expect(counts({ filePath: '/r/n.py', type: 'create', content: 'a\nb\n', structuredPatch: [] }).added).toBe(2)
+})
+
+test('a shell command that edited files shows one line instead of its diff', async ($, on) => {
+  setup(on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const output = { stdout: 'ok', stderr: '', interrupted: false,
+    bashEditDiff: { files: [{ filePath: '/repo/a.mjs', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: ['-x', '+y', '+z'] }] }], moreFiles: 0 } }
+  expect(bashSummary(bashCounts(output), '/repo')).toBe('changed a.mjs +2 −1')
+  const row = await $.ui.mount({ plugin: 'quiet-diff', surface: 'terminal', component: 'ToolResult', props: { tool_use_id: 't2', tool: 'Bash', output, isErrored: false } })
+  expect(JSON.stringify(await row.find({ type: 'Text' }))).toContain('changed a.mjs +2 −1')
+  await row.unmount()
 })

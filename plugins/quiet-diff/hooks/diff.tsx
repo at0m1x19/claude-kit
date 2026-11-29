@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { BranchDiff } from '../types'
-import { counts, EDIT_TOOLS, lineKind, summary } from './rules'
+import { bashCounts, bashSummary, counts, EDIT_TOOLS, lineKind, summary } from './rules'
 
 const PANE = 'branch-diff'
 const quiet = atom({ plugin: 'quiet-diff', key: 'quiet' } as const, true)
@@ -36,6 +36,19 @@ export const register: Register = (on) => {
   })
 
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+    if (e.props.tool === 'Bash' && !e.props.isExpanded && (await read($, quiet))) {
+      const b = bashCounts(e.props.output)
+      if (!b) return next(e)
+      const { bashEditDiff: _diff, ...rest } = e.props.output as Record<string, unknown>
+      const drawn = await next({ ...e, props: { ...e.props, output: rest } })
+      const { Box, Text } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="column">
+          {drawn}
+          <Text dimColor>  ✎ {bashSummary(b, cwd)}  (ctrl+o for the diff)</Text>
+        </Box>
+      )
+    }
     if (!EDIT_TOOLS.has(e.props.tool) || e.props.isExpanded || e.props.isErrored || !(await read($, quiet))) return next(e)
     const c = counts(e.props.output)
     if (!c) return next(e)
