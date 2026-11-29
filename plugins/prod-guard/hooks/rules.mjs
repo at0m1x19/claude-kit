@@ -111,7 +111,7 @@ const LONG_FLAGS = {
 function expandFlags(sub, rest) {
   const known = LONG_FLAGS[sub] ?? [];
   return rest.map((a) => {
-    if (!a.startsWith("--") || a.length < 4 || known.includes(a.split("=")[0])) return a;
+    if (!a.startsWith("--") || a.length < 3 || known.includes(a.split("=")[0])) return a;
     const [name, ...value] = a.split("=");
     const hits = known.filter((k) => k.startsWith(name));
     return hits.length === 1 ? [hits[0], ...value].join("=") : a;
