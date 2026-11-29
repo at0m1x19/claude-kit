@@ -221,15 +221,16 @@ The button asks Claude to run the tests that cover those files and fix what fail
 
 Both reset when you send a message.
 
-
 ## What review-brake does
 
-It counts review rounds in a session (an agent whose task mentions review, ревью or audit) and reads each review's report: one that says "regression", "регрессия" or "not ready" counts as a round that found regressions.
+It counts review rounds in a session: subagents started from the main conversation whose short description says review, ревью or audit (not "Fix the review findings"). Reviewers started in the same turn make one round; resumed agents and workflow agents are not counted.
 
-- After two reviews in a row found regressions, the next time Claude starts patching code you get a question: **Continue** or **Stop and rethink**.
+- Each reviewer is asked to end its report with a line `VERDICT: CLEAN` or `VERDICT: REGRESSIONS`, and that line decides the round. Without it, the report's wording is used as a fallback.
+- After two rounds in a row found regressions, the next time the main conversation starts patching code you get a question: **Continue** or **Stop and rethink**.
 - From round 4 (`"reviewBrake": { "maxRounds": 3 }` in `~/.claude/claude-kit.json`), or after two bad rounds in a row, starting another review asks the same question.
-- **Stop and rethink** tells Claude not to start another review or keep patching, but to write a short retrospective: what keeps coming back, why the fixes cause regressions, and two or three different approaches (narrow the scope, simplify or remove the fragile part, pin behaviour with tests first, accept a documented limitation), then ask you which one to take.
+- **Stop and rethink** tells Claude not to start another review or keep patching, but to write a short retrospective: what keeps coming back, why the fixes cause regressions, and two or three different approaches (narrow the scope, simplify or remove the fragile part, pin behaviour with tests first, accept a documented limitation), then ask you which one to take. Closing the question stops too; text typed instead goes to Claude.
 - From round 2 a line above the prompt shows the count: `Review round 5 · 3 in a row found regressions · /reviews`. `/reviews` lists the rounds; `/reviews reset` starts over. `/clear` resets it too.
+
 ## Status line
 
 ```

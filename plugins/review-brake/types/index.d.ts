@@ -1,7 +1,12 @@
-export type ReviewRound = { round: number; title: string; verdict: 'pending' | 'clean' | 'regressions' }
+export type ReviewRound = {
+  round: number
+  title: string
+  turnId: string
+  agents: { id: string; verdict: 'pending' | 'clean' | 'regressions' | 'stopped' }[]
+}
 
 declare module 'claude-code' {
   interface PluginState {
-    'review-brake': { rounds: ReviewRound[] }
+    'review-brake': { rounds: Shaped<ReviewRound[]> }
   }
 }

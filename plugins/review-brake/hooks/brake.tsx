@@ -1,15 +1,16 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { ReviewRound } from '../types'
-import { DEFAULT_MAX_ROUNDS, RETHINK, badStreak, isReview, shouldBrake, situation, verdictOf } from './rules'
+import { DEFAULT_MAX_ROUNDS, RETHINK, VERDICT_ASK, badStreak, isReview, roundVerdict, shouldBrake, situation, verdictOf } from './rules'
 
-const rounds = atom({ plugin: 'review-brake', key: 'rounds' } as const, [] as ReviewRound[])
+const rounds = atom({ plugin: 'review-brake', key: 'rounds' } as const, [] as ReviewRound[], { shape: 'rounds-2' })
 const CONTINUE = 'Continue'
 const STOP = 'Stop and rethink'
 
-const reviewAgents = new Map<string, number>()
 let maxRounds = DEFAULT_MAX_ROUNDS
 let rethinkDue = false
+let turnId = ''
+const decided = new Map<string, string | null>()
 
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
@@ -19,7 +20,12 @@ export const register: Register = (on) => {
   })
 
   on('session.end', async ($, e, next) => {
-    if (e.reason === 'clear') await reset($)
+    if (e.reason === 'clear' || e.reason === 'resume') await reset($)
+    return next(e)
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) turnId = e.turnId
     return next(e)
   })
 
@@ -30,48 +36,53 @@ export const register: Register = (on) => {
     }
     const list = await read($, rounds)
     if (list.length === 0) return { text: 'review-brake: no review rounds in this session yet' }
-    const lines = list.map((r) => `  ${r.round}. ${r.title} — ${r.verdict === 'pending' ? 'running' : r.verdict === 'clean' ? 'clean' : 'found regressions'}`)
+    const word = { pending: 'running', clean: 'clean', regressions: 'found regressions', stopped: 'stopped before it finished' }
+    const lines = list.map((r) => `  ${r.round}. ${r.title}${r.agents.length > 1 ? ` (${r.agents.length} reviewers)` : ''} — ${word[roundVerdict(r)]}`)
     return { text: [`review-brake: ${situation(list)}; asks from round ${maxRounds + 1}`, ...lines].join('\n') }
   })
 
   on('agent.spawn', async ($, e, next) => {
-    if (!isReview(e.description, e.prompt)) return next(e)
+    if (e.resume || e.workflow || e.parentAgentId !== undefined || !isReview(e.description, e.subagentType)) return next(e)
     const list = await read($, rounds)
-    if (shouldBrake(list, maxRounds)) {
-      const answer = await ask($, `Claude wants to start review round ${list.length + 1}: "${e.description}".`, list)
-      if (answer !== CONTINUE) {
-        rethinkDue = false
-        return { deny: RETHINK }
-      }
+    const joins = list.at(-1)?.turnId === turnId && turnId !== ''
+    if (!joins && shouldBrake(list, maxRounds)) {
+      const answer = decided.has(turnId) ? (decided.get(turnId) ?? null) : await ask($, `Claude wants to start review round ${list.length + 1}: "${e.description}".`, list)
+      decided.set(turnId, answer)
+      const refusal = refusalFor(answer)
+      if (refusal) return { deny: refusal }
     }
-    const started = await next(e)
-    if ('agentId' in started && started.agentId) {
-      const round = list.length + 1
-      reviewAgents.set(started.agentId, round)
-      await update($, rounds, (all) => [...all, { round, title: e.description || 'review', verdict: 'pending' as const }])
+    const started = await next({ ...e, prompt: `${e.prompt}${VERDICT_ASK}` })
+    const id = 'agentId' in started ? started.agentId : undefined
+    if (id) {
+      await update($, rounds, (all) => {
+        const last = all.at(-1)
+        if (last && last.turnId === turnId && turnId !== '') {
+          return [...all.slice(0, -1), { ...last, agents: [...last.agents, { id, verdict: 'pending' as const }] }]
+        }
+        return [...all, { round: all.length + 1, title: e.description || 'review', turnId, agents: [{ id, verdict: 'pending' as const }] }]
+      })
     }
     return started
   })
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    const round = e.agentId === undefined ? undefined : reviewAgents.get(e.agentId)
-    if (round !== undefined && e.reason === 'answer') {
-      reviewAgents.delete(e.agentId as string)
-      const verdict = verdictOf(e.answer)
-      const all = await update($, rounds, (list) => list.map((r) => (r.round === round ? { ...r, verdict } : r)))
-      if (verdict === 'regressions' && badStreak(all) >= 2) rethinkDue = true
-    }
+    const id = e.agentId
+    if (id === undefined) return done
+    const list = await read($, rounds)
+    if (!list.some((r) => r.agents.some((a) => a.id === id && a.verdict === 'pending'))) return done
+    const verdict = e.reason === 'answer' ? verdictOf(e.answer) : 'stopped'
+    const all = await update($, rounds, (rs) => rs.map((r) => ({ ...r, agents: r.agents.map((a) => (a.id === id ? { ...a, verdict } : a)) })))
+    if (verdict === 'regressions' && badStreak(all) >= 2) rethinkDue = true
     return done
   })
 
   on('tool.call', { tool: ['Edit', 'Write'] }, async ($, e, next) => {
-    if (!rethinkDue) return next(e)
+    if (!rethinkDue || e.agentId !== undefined) return next(e)
     rethinkDue = false
     const list = await read($, rounds)
-    const answer = await ask($, 'Claude is about to patch the code again after the latest review.', list)
-    if (answer === CONTINUE) return next(e)
-    return { deny: RETHINK }
+    const refusal = refusalFor(await ask($, 'Claude is about to patch the code again after the latest review.', list))
+    return refusal ? { deny: refusal } : next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -87,7 +98,14 @@ export const register: Register = (on) => {
   })
 }
 
-async function ask($: EngineInterface, what: string, list: readonly ReviewRound[]): Promise<string> {
+function refusalFor(answer: string | null): string | null {
+  if (answer === CONTINUE) return null
+  if (answer === STOP) return RETHINK
+  if (answer === null) return 'review-brake: the user closed the question about continuing the review loop. Stop here and ask them how to proceed.'
+  return `review-brake: the user did not choose to continue the review loop and wrote: "${answer}". Answer them before anything else.`
+}
+
+async function ask($: EngineInterface, what: string, list: readonly ReviewRound[]): Promise<string | null> {
   try {
     await $.ui.notify(`${situation(list)}. ${what}`, { title: 'review-brake: time to rethink?' })
   } catch {}
@@ -98,17 +116,19 @@ async function ask($: EngineInterface, what: string, list: readonly ReviewRound[
     'When each round of fixes brings new problems, more patching usually keeps the loop going.',
     '',
     `${CONTINUE}: go on as planned. ${STOP}: Claude stops, lists what keeps coming back and proposes a different approach.`,
+    'Go on?',
   ].join('\n')
   try {
-    return await $.ui.ask(question, { header: 'reviews', options: [CONTINUE, STOP] })
+    const answer = String(await $.ui.ask(question, { header: 'reviews', options: [CONTINUE, STOP] })).trim()
+    return answer === '' ? null : answer
   } catch {
-    return CONTINUE
+    return null
   }
 }
 
 async function reset($: EngineInterface): Promise<void> {
-  reviewAgents.clear()
   rethinkDue = false
+  decided.clear()
   await update($, rounds, () => [])
 }
 

@@ -2,30 +2,46 @@
 import { expect, test } from 'claude-code/testing'
 import { badStreak, isReview, shouldBrake, verdictOf } from '../hooks/rules'
 
-test('rules', async () => {
-  expect(isReview('Fable review of claude-kit', '')).toBe(true)
-  expect(isReview('Research new mod ideas', 'Collect ideas')).toBe(false)
-  expect(isReview('x', 'Отдай на ревью: проверь код')).toBe(true)
-  expect(verdictOf('Verdict: not ready. Several regressions.')).toBe('regressions')
-  expect(verdictOf('Вердикт: не готово')).toBe('regressions')
-  expect(verdictOf('Ready. No regressions found; all probes pass.')).toBe('clean')
-  expect(verdictOf('Ready with fixes: two low findings.')).toBe('clean')
-  expect(badStreak([{ verdict: 'regressions' }, { verdict: 'clean' }, { verdict: 'regressions' }, { verdict: 'regressions' }])).toBe(2)
-  expect(shouldBrake([{ verdict: 'clean' }, { verdict: 'clean' }], 3)).toBe(false)
-  expect(shouldBrake([{ verdict: 'regressions' }, { verdict: 'regressions' }], 3)).toBe(true)
-  expect(shouldBrake([{ verdict: 'clean' }, { verdict: 'clean' }, { verdict: 'clean' }], 3)).toBe(true)
+const r = (...v) => ({ agents: v.map((verdict) => ({ verdict })) })
+
+test('which agents are reviews', async () => {
+  for (const d of ['Fable review of claude-kit', 'Reviewer pass', 'Reviewing the diff', 'Audits of deps', 'Отдай на ревью', 'Final review of claude-kit']) {
+    expect(`${d} ${isReview(d)}`).toBe(`${d} true`)
+  }
+  for (const d of ['Сделай превью страницы', 'Анализ аудитории', 'Fix the issues from the review', 'Research new mod ideas', 'Estimate token cost of mods']) {
+    expect(`${d} ${isReview(d)}`).toBe(`${d} false`)
+  }
+})
+
+test('verdicts: the VERDICT line wins, wording is the fallback', async () => {
+  expect(verdictOf('Lots of text about regressions…\nVERDICT: CLEAN')).toBe('clean')
+  expect(verdictOf('All good.\n**Verdict:** REGRESSIONS')).toBe('regressions')
+  for (const t of ['Added regression tests for the parser.', 'Regressions: none.', 'ready, regression-free.', 'Zero regressions; ready to ship.', 'нет регрессий', 'Регрессии не найдены.']) {
+    expect(`${t} ${verdictOf(t)}`).toBe(`${t} clean`)
+  }
+  for (const t of ['The patch regresses login handling.', 'No regressions in the parser. Separately, the fix regresses the lexer.', 'Verdict: not ready.']) {
+    expect(`${t} ${verdictOf(t)}`).toBe(`${t} regressions`)
+  }
+})
+
+test('streaks and limits', async () => {
+  expect(badStreak([r('regressions'), r('clean'), r('regressions'), r('stopped'), r('regressions')])).toBe(2)
+  expect(shouldBrake([r('clean'), r('clean')], 3)).toBe(false)
+  expect(shouldBrake([r('regressions'), r('regressions')], 3)).toBe(true)
+  expect(shouldBrake([r('clean'), r('clean'), r('clean')], 3)).toBe(true)
 })
 
 function setup(on, answer) {
-  const seen = { asked: [], spawned: 0, edits: 0 }
+  const seen = { asked: [], spawned: [], edits: 0 }
   let id = 0
   on('command.register', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('env.get', () => ({ value: '/home/me' }))
   on('fs.read', () => ({ deny: 'no config' }))
   on('ui.notify', () => ({ value: { isSent: true } }))
-  on('agent.spawn', () => {
-    seen.spawned += 1
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('agent.spawn', (_, e) => {
+    seen.spawned.push(e.prompt)
     id += 1
     return { model: 'm', agentId: `a${id}` }
   })
@@ -42,33 +58,50 @@ function setup(on, answer) {
   return seen
 }
 
-const review = ($, n) => $.agent.spawn({ prompt: 'review the branch', description: `review ${n}`, subagentType: 'general-purpose' })
-const report = ($, n, text) => $.turn.complete({ answer: text, durationMs: 1, isAborted: false, reason: 'answer', turnId: `t${n}`, agentId: `a${n}` })
+const turn = ($, n) => $.turn.start({ prompt: `p${n}`, turnId: `t${n}` })
+const review = ($, n) => $.agent.spawn({ prompt: 'review the branch', description: `Review ${n}`, subagentType: 'general-purpose', background: true, fork: false, parentModel: 'm', provider: { plugin: 'engine', tier: 'core' } })
+const report = ($, id, text) => $.turn.complete({ answer: text, durationMs: 1, isAborted: false, reason: 'answer', turnId: `x${id}`, agentId: id })
 
-test('two reviews in a row with regressions: the next patch and the next review ask; Stop tells Claude to rethink', async ($, on) => {
+test('the reviewer is asked for a VERDICT line; two bad rounds stop the next main-loop patch and review', async ($, on) => {
   const seen = setup(on, 'Stop and rethink')
   await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
+  await turn($, 1)
   await review($, 1)
-  await report($, 1, 'Verdict: not ready, regressions in the parser')
+  expect(seen.spawned[0]).toContain('VERDICT: REGRESSIONS')
+  await report($, 'a1', 'Found issues.\nVERDICT: REGRESSIONS')
+  await turn($, 2)
   await review($, 2)
-  await report($, 2, 'Verdict: not ready, the fixes introduced regressions')
+  await report($, 'a2', 'More issues.\nVERDICT: REGRESSIONS')
+  const sub = await $.tool.call({ tool: 'Edit', file_path: '/r/a.mjs', old_string: 'a', new_string: 'b', agentId: 'worker' })
+  expect(sub.deny).toBeUndefined()
   const edit = await $.tool.call({ tool: 'Edit', file_path: '/r/a.mjs', old_string: 'a', new_string: 'b' })
   expect(edit.deny).toContain('retrospective')
-  expect(seen.asked[0]).toContain('found regressions')
+  await turn($, 3)
   const third = await review($, 3)
   expect(third.deny).toContain('Do not start another review')
-  expect(seen.spawned).toBe(2)
+  expect(seen.spawned.length).toBe(2)
 })
 
-test('clean reviews pass until the round limit; Continue lets it go on', async ($, on) => {
+test('parallel reviewers in one turn are one round and keep their own verdicts', async ($, on) => {
   const seen = setup(on, 'Continue')
   await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
-  for (let n = 1; n <= 3; n += 1) {
-    await review($, n)
-    await report($, n, 'Ready. No regressions found.')
-  }
+  await turn($, 1)
+  await review($, 1)
+  await review($, 2)
+  await report($, 'a1', 'VERDICT: REGRESSIONS')
+  await report($, 'a2', 'VERDICT: CLEAN')
+  const out = await $.command.run({ command: 'reviews', args: '' })
+  expect(out.text).toContain('1 review round')
+  expect(out.text).toContain('(2 reviewers) — found regressions')
   expect(seen.asked.length).toBe(0)
-  await review($, 4)
-  expect(seen.asked.length).toBe(1)
-  expect(seen.spawned).toBe(4)
+})
+
+test('resumed agents and non-reviews are not counted', async ($, on) => {
+  setup(on, 'Continue')
+  await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
+  await turn($, 1)
+  await $.agent.spawn({ prompt: 'x', description: 'Research mod ideas', subagentType: 'general-purpose', background: true, fork: false, parentModel: 'm', provider: { plugin: 'engine', tier: 'core' } })
+  await $.agent.spawn({ prompt: 'x', description: 'Review again', subagentType: 'general-purpose', background: true, fork: false, parentModel: 'm', provider: { plugin: 'engine', tier: 'core' }, resume: { agentId: 'a0' } })
+  const out = await $.command.run({ command: 'reviews', args: '' })
+  expect(out.text).toContain('no review rounds')
 })
