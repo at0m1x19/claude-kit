@@ -1,21 +1,16 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { ReviewRound } from '../types'
-import { DEFAULT_MAX_ROUNDS, RETHINK, VERDICT_ASK, badStreak, isReview, roundVerdict, shouldBrake, situation, verdictOf } from './rules'
+import { RETHINK, VERDICT_ASK, badStreak, isReview, roundVerdict, situation, verdictOf } from './rules'
 
 const rounds = atom({ plugin: 'review-brake', key: 'rounds' } as const, [] as ReviewRound[], { shape: 'rounds-2' })
-const CONTINUE = 'Continue'
-const STOP = 'Stop and rethink'
-
-let maxRounds = DEFAULT_MAX_ROUNDS
 let rethinkDue = false
+let nudgedAt = -1
 let turnId = ''
-const decided = new Map<string, string | null>()
 
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'reviews', description: 'review-brake: review rounds so far; /reviews reset starts over', argumentHint: '[reset]', immediate: true })
-    maxRounds = await configuredMax($)
     return next(e)
   })
 
@@ -38,18 +33,16 @@ export const register: Register = (on) => {
     if (list.length === 0) return { text: 'review-brake: no review rounds in this session yet' }
     const word = { pending: 'running', clean: 'clean', regressions: 'found regressions', stopped: 'stopped before it finished' }
     const lines = list.map((r) => `  ${r.round}. ${r.title}${r.agents.length > 1 ? ` (${r.agents.length} reviewers)` : ''} — ${word[roundVerdict(r)]}`)
-    return { text: [`review-brake: ${situation(list)}; asks from round ${maxRounds + 1}`, ...lines].join('\n') }
+    return { text: [`review-brake: ${situation(list)}`, ...lines].join('\n') }
   })
 
   on('agent.spawn', async ($, e, next) => {
     if (e.resume || e.workflow || e.parentAgentId !== undefined || !isReview(e.description, e.subagentType)) return next(e)
     const list = await read($, rounds)
     const joins = list.at(-1)?.turnId === turnId && turnId !== ''
-    if (!joins && shouldBrake(list, maxRounds)) {
-      const answer = decided.has(turnId) ? (decided.get(turnId) ?? null) : await ask($, `Claude wants to start review round ${list.length + 1}: "${e.description}".`, list)
-      decided.set(turnId, answer)
-      const refusal = refusalFor(answer)
-      if (refusal) return { deny: refusal }
+    if (!joins && badStreak(list) >= 2 && nudgedAt !== list.length) {
+      nudgedAt = list.length
+      return { deny: `review-brake: ${situation(list)}. ${RETHINK}` }
     }
     const started = await next({ ...e, prompt: `${e.prompt}${VERDICT_ASK}` })
     const id = 'agentId' in started ? started.agentId : undefined
@@ -81,8 +74,9 @@ export const register: Register = (on) => {
     if (!rethinkDue || e.agentId !== undefined) return next(e)
     rethinkDue = false
     const list = await read($, rounds)
-    const refusal = refusalFor(await ask($, 'Claude is about to patch the code again after the latest review.', list))
-    return refusal ? { deny: refusal } : next(e)
+    const ran = await next(e)
+    if (ran.deny !== undefined) return ran
+    return { ...ran, context: [...(ran.context ?? []), `review-brake: ${situation(list)}. ${RETHINK}`] }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -98,46 +92,8 @@ export const register: Register = (on) => {
   })
 }
 
-function refusalFor(answer: string | null): string | null {
-  if (answer === CONTINUE) return null
-  if (answer === STOP) return RETHINK
-  if (answer === null) return 'review-brake: the user closed the question about continuing the review loop. Stop here and ask them how to proceed.'
-  return `review-brake: the user did not choose to continue the review loop and wrote: "${answer}". Answer them before anything else.`
-}
-
-async function ask($: EngineInterface, what: string, list: readonly ReviewRound[]): Promise<string | null> {
-  try {
-    await $.ui.notify(`${situation(list)}. ${what}`, { title: 'review-brake: time to rethink?' })
-  } catch {}
-  const question = [
-    what,
-    '',
-    `There have been ${situation(list)}.`,
-    'When each round of fixes brings new problems, more patching usually keeps the loop going.',
-    '',
-    `${CONTINUE}: go on as planned. ${STOP}: Claude stops, lists what keeps coming back and proposes a different approach.`,
-    'Go on?',
-  ].join('\n')
-  try {
-    const answer = String(await $.ui.ask(question, { header: 'reviews', options: [CONTINUE, STOP] })).trim()
-    return answer === '' ? null : answer
-  } catch {
-    return null
-  }
-}
-
 async function reset($: EngineInterface): Promise<void> {
   rethinkDue = false
-  decided.clear()
+  nudgedAt = -1
   await update($, rounds, () => [])
-}
-
-async function configuredMax($: EngineInterface): Promise<number> {
-  try {
-    const dir = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${(await $.env.get('HOME')) ?? ''}/.claude`
-    const n = JSON.parse(await $.fs.read(`${dir}/claude-kit.json`))?.reviewBrake?.maxRounds
-    return typeof n === 'number' && n >= 1 ? n : DEFAULT_MAX_ROUNDS
-  } catch {
-    return DEFAULT_MAX_ROUNDS
-  }
 }

@@ -1,7 +1,7 @@
 {
   "name": "test-integrity",
   "version": "0.1.0",
-  "description": "Asks before Claude weakens a test to make it pass: skip/xfail/only/fixme, removed or commented-out assertions, deleted tests, raised timeouts or retries.",
+  "description": "When Claude weakens a test (skip/xfail/only/fixme, removed or commented-out assertions, deleted tests, raised timeouts or retries), it is told to prefer fixing the code and to say so plainly in its answer. Never asks.",
   "author": { "name": "Egor Rachkovskii" },
   "license": "MIT",
   "keywords": ["mods", "testing", "qa"]

@@ -1,4 +1,0 @@
-{
-  "description": "secrets-guard: asks before credentials are read, printed or written",
-  "modules": ["./guard.mjs"]
-}

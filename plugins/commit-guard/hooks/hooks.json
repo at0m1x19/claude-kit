@@ -1,4 +1,0 @@
-{
-  "description": "commit-guard: gates git commit/push and gh publishing on the user's own approval",
-  "modules": ["./guard.mjs"]
-}

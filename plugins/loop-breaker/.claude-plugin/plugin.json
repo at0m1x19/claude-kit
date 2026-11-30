@@ -1,7 +1,7 @@
 {
   "name": "loop-breaker",
   "version": "0.1.0",
-  "description": "Notices when Claude re-runs the same failing command or undoes its own edits, tells it to stop and rethink, and notifies you.",
+  "description": "Notices when Claude re-runs the same failing command or undoes its own edits, and tells it to stop and rethink. Never asks or notifies.",
   "author": { "name": "Egor Rachkovskii" },
   "license": "MIT",
   "keywords": ["mods", "tokens", "attention"]

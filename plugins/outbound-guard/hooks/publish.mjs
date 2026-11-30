@@ -15,7 +15,25 @@ const GH_PUBLISH = {
   secret: new Set(["set", "delete"]),
   variable: new Set(["set", "delete"]),
   label: new Set(["create", "edit", "delete", "clone"]),
+  "ssh-key": new Set(["add", "delete"]),
+  "gpg-key": new Set(["add", "delete"]),
+  project: new Set(["create", "edit", "delete", "close", "copy", "item-add", "item-create", "item-edit", "item-delete", "item-archive", "field-create", "field-delete", "link", "unlink"]),
+  cache: new Set(["delete"]),
+  codespace: new Set(["create", "delete", "edit", "stop"]),
 };
+const GH_NESTED = { repo: { "deploy-key": new Set(["add", "delete"]) }, issue: { develop: true } };
+const OUTBOUND_HOSTS = /(hooks\.slack\.com|slack\.com\/api|discord(app)?\.com\/api|api\.telegram\.org|graph\.microsoft\.com|webhook\.office\.com|chat\.googleapis\.com|gmail\.googleapis\.com|\.atlassian\.net|api\.linear\.app|api\.notion\.com|api\.bitbucket\.org|dev\.azure\.com|\.visualstudio\.com|\.zendesk\.com\/api|api\.trello\.com|app\.asana\.com\/api|api\.clickup\.com|sentry\.io\/api|api\.sendgrid\.com|api\.mailgun\.net|api\.twilio\.com|api\.pagerduty\.com|api\.opsgenie\.com)/i;
+const WEBHOOK_VAR = /^\$\{?\w*(WEBHOOK|HOOK_URL|SLACK|TEAMS|DISCORD)\w*\}?/i;
+const PACKAGE_PUBLISH = {
+  npm: /^(publish|pub)$/, pnpm: /^publish$/, yarn: /^(publish|npm)$/, bun: /^publish$/, cargo: /^publish$/, gem: /^push$/, twine: /^upload$/,
+  poetry: /^publish$/, docker: /^(push|image)$/, podman: /^push$/, helm: /^push$/, flit: /^publish$/, hatch: /^publish$/, uv: /^publish$/,
+  lerna: /^publish$/, mvn: /^deploy$/, gradle: /^publish\w*$/, gradlew: /^publish\w*$/, dotnet: /^nuget$/, vsce: /^publish$/,
+  ovsx: /^publish$/, goreleaser: /^release$/, changeset: /^publish$/, "semantic-release": /^/, "release-it": /^/,
+};
+const PM_VALUE_OPTS = /^(--filter|-F|--workspace|-w|--registry|--tag|--access|--otp|--dir|-C|--prefix|--cwd|-p|--project)$/;
+const RUNNERS = new Set(["npx", "bunx", "pnpx"]);
+const TICKET_CLIS = new Set(["jira", "acli", "linear"]);
+const TICKET_WRITE = /^(create|new|add|comment|update|edit|set|transition|move|assign|unassign|delete|remove|close|reopen|link|attach|upload|post|send|log|archive)$/i;
 const FORGE_API = /(api\.github\.com|github\.com\/api|gitlab\.[^/\s]*\/api|\/\/[^/\s]*(github|gitlab|ghe|git\.)[^/\s]*\/api\/(v[34]\/|graphql))/i;
 
 function aliasExpanded(args) {
@@ -27,6 +45,7 @@ function aliasExpanded(args) {
 
 const GLAB = {
   mr: { create: "publish", note: "publish", comment: "publish", update: "publish", close: "publish", reopen: "publish", approve: "publish", merge: "push" },
+  ci: { run: "publish", retry: "publish", cancel: "publish", delete: "publish", trigger: "publish" },
   issue: { create: "publish", note: "publish", update: "publish", close: "publish", delete: "publish" },
   release: { create: "push", delete: "publish" },
   repo: { create: "publish", delete: "publish", archive: "publish" },
@@ -50,6 +69,7 @@ function gitAction(args) {
   const { sub, rest } = gitSubcommand(aliased);
   if (sub === "push") return rest.some((a) => a === "--dry-run" || a === "-n") ? null : "push";
   if ((sub === "subtree" || sub === "lfs") && rest[0] === "push") return "push";
+  if (sub === "send-email") return rest.some((a) => a === "--dry-run") ? null : "publish";
   if (sub === "pull") return rest.some((a) => /^(--rebase(=.*)?|-r|--no-ff)$/.test(a)) ? "commit" : null;
   if (sub === "branch" && rest.some((a) => /^-[a-zA-Z]*[fMC]/.test(a) || a === "--force")) return "commit";
   if ((sub === "checkout" && rest.includes("-B")) || (sub === "switch" && rest.some((a) => /^-[a-zA-Z]*C/.test(a) || a === "--force-create"))) return "commit";
@@ -70,7 +90,9 @@ function gitAction(args) {
 
 function ghAction(args) {
   const words = args.filter((a, i) => !/^(-R|--repo)$/.test(a) && !/^(-R|--repo)$/.test(args[i - 1] ?? "") && !a.startsWith("--repo="));
-  const [group, verb] = words.filter((a) => !a.startsWith("-"));
+  const [group, verb, third] = words.filter((a) => !a.startsWith("-"));
+  const nested = GH_NESTED[group]?.[verb];
+  if (nested === true || (nested && nested.has(third))) return "publish";
   if (group === "pr" && verb === "merge") return "push";
   if (group === "release" && verb === "create") return "push";
   if (GH_PUBLISH[group]?.has(verb)) return "publish";
@@ -85,6 +107,75 @@ function ghAction(args) {
   return null;
 }
 
+function packageTool(seg) {
+  let cmd = seg.cmd;
+  let args = seg.args;
+  if (RUNNERS.has(cmd) || (/^(pnpm|yarn|bun)$/.test(cmd) && /^(dlx|exec|x)$/.test(args[0] ?? ""))) {
+    const rest = RUNNERS.has(cmd) ? args : args.slice(1);
+    const at = rest.findIndex((a) => !a.startsWith("-"));
+    if (at === -1) return null;
+    cmd = rest[at].replace(/^@[^/]+\//, "").replace(/@[^/]*$/, "");
+    args = rest.slice(at + 1);
+  }
+  if (/^python\d*(\.\d+)?$/.test(cmd) && args[0] === "-m") [cmd, args] = [args[1] ?? "", args.slice(2)];
+  if (cmd === "./gradlew") cmd = "gradlew";
+  return { cmd: cmd.split("/").pop(), args };
+}
+
+function packageAction(seg) {
+  const tool = packageTool(seg);
+  const sub = tool && PACKAGE_PUBLISH[tool.cmd];
+  if (!sub) return null;
+  const words = tool.args.filter((a, i) => !a.startsWith("-") && !PM_VALUE_OPTS.test(tool.args[i - 1] ?? ""));
+  if (tool.args.some((a) => a === "--dry-run" || a === "-n" || a === "--dryrun")) return null;
+  if (tool.cmd === "docker") {
+    if (words[0] === "push" || (words[0] === "image" && words[1] === "push") || (words[0] === "compose" && words.includes("push"))) return "publish";
+    return words[0] === "buildx" && tool.args.some((a) => a === "--push" || /^--output=.*push=true/.test(a)) ? "publish" : null;
+  }
+  if (tool.cmd === "yarn" && words[0] === "npm") return words[1] === "publish" ? "publish" : null;
+  if (tool.cmd === "dotnet") return words[0] === "nuget" && words[1] === "push" ? "publish" : null;
+  if (/^(semantic-release|release-it)$/.test(tool.cmd)) return "publish";
+  return words.some((w) => sub.test(w)) && (tool.cmd !== "mvn" || words.includes("deploy")) ? "publish" : null;
+}
+
+function ticketAction(seg) {
+  const words = seg.cmd === "orca" && /^(jira|linear)$/.test(seg.args[0] ?? "") ? seg.args.slice(1) : TICKET_CLIS.has(seg.cmd) ? seg.args : null;
+  return words && words.filter((a) => !a.startsWith("-")).slice(0, 3).some((w) => TICKET_WRITE.test(w)) ? "publish" : null;
+}
+
+const POSTS = /^(gh (pr (create|comment|review|edit|ready)|issue (create|comment|edit))|glab (mr (create|note|comment|update)|issue (create|note|update)))$/;
+
+/** Each outbound action in a command as { kind, key }: kind "push" or "post" can be approved in words, "other" cannot. */
+export function outboundActions(command) {
+  const out = [];
+  for (const seg of segments(String(command ?? ""))) {
+    let kind = null;
+    let key = "";
+    if (seg.cmd === "git") {
+      const action = gitAction(seg.args);
+      const { sub } = gitSubcommand(aliasExpanded(seg.args));
+      if (action === "push") [kind, key] = sub === "push" ? ["push", "git push"] : ["other", `git ${sub} push`];
+      else if (action === "publish") [kind, key] = ["other", `git ${sub}`];
+    } else if (seg.cmd === "gh" || seg.cmd === "glab") {
+      const action = seg.cmd === "gh" ? ghAction(seg.args) : glabAction(seg.args);
+      if (action === "push" || action === "publish") {
+        const words = seg.args.filter((a, i) => !a.startsWith("-") && !/^(-R|--repo|-X|--method)$/.test(seg.args[i - 1] ?? ""));
+        key = [seg.cmd, ...words.slice(0, 2)].join(" ");
+        kind = POSTS.test(key) ? "post" : "other";
+      }
+    } else if (HTTP_CLIENTS.has(seg.cmd) && httpRequest(seg).writes) {
+      const target = seg.args.find((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a));
+      if (target) [kind, key] = ["other", `${seg.cmd} ${target.replace(/^\w+:\/\//, "").split(/[/?]/)[0]}`];
+    } else if (packageAction(seg)) {
+      [kind, key] = ["other", `${packageTool(seg).cmd} publish`];
+    } else if (ticketAction(seg)) {
+      [kind, key] = ["other", [seg.cmd, ...seg.args.filter((a) => !a.startsWith("-")).slice(0, 2)].join(" ")];
+    }
+    if (kind && !out.some((o) => o.key === key)) out.push({ kind, key });
+  }
+  return out;
+}
+
 /** The kinds of approval a command needs: "commit", "push", "publish". */
 export function requiredApprovals(command) {
   const needed = new Set();
@@ -92,8 +183,8 @@ export function requiredApprovals(command) {
     const action = seg.cmd === "git" ? gitAction(seg.args)
       : seg.cmd === "gh" ? ghAction(seg.args)
       : seg.cmd === "glab" ? glabAction(seg.args)
-      : HTTP_CLIENTS.has(seg.cmd) && seg.args.some((a) => FORGE_API.test(a)) && httpRequest(seg).writes ? "publish"
-      : null;
+      : HTTP_CLIENTS.has(seg.cmd) && seg.args.some((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a)) && httpRequest(seg).writes ? "publish"
+      : packageAction(seg) ?? ticketAction(seg);
     if (action) needed.add(action);
   }
   return [...needed];

@@ -1,4 +1,4 @@
 {
-  "description": "test-integrity: holds edits that weaken tests",
+  "description": "test-integrity: notes edits that weaken tests",
   "modules": ["./guard.mjs"]
 }

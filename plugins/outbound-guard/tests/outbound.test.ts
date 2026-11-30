@@ -1,0 +1,102 @@
+import { expect, test } from "claude-code/testing";
+import { normalizeConfig } from "../hooks/cloud.mjs";
+import { mcpVerdict } from "../hooks/mcp.mjs";
+import { isOutbound, judge, refusal } from "../hooks/outbound.mjs";
+
+const config = normalizeConfig({ prodHosts: ["app.example.com"] });
+const bash = (command: string) => ({ tool: "Bash", input: { command } });
+const needs = (command: string, messages: string[] = []) => {
+  const v = judge(bash(command), { config, messages, currentBranch: "feature/x" });
+  return v.deny ? "deny" : v.needs.length > 0 ? "ask" : "allow";
+};
+
+test("local work never asks", async () => {
+  for (const c of ["git commit -m 'Fix login'", "git reset --hard", "git branch -D old", "git clean -fdx", "git checkout -- .",
+    "git stash drop", "git branch -f topic main", "git rebase -i main", "rm -rf build ~/tmp/x", "find . -name '*.pyc' -delete",
+    "ENV=prod pytest tests/", "W=/Users/me/review2-prod-guard; git -C $W show HEAD", "cat .env", "aws s3 ls --profile prod"]) {
+    expect(`${c} → ${needs(c)}`).toBe(`${c} → allow`);
+    expect(`${c} → ${isOutbound(bash(c), { config })}`).toBe(`${c} → false`);
+  }
+});
+
+test("anything that leaves the machine asks unless the user asked for it", async () => {
+  for (const c of ["git push origin feature/x", "git -C repo push", "bash -c 'git push'", "gh pr create -t x -b y", "gh issue comment 3 -b hi",
+    "glab mr create -t x", "npm publish", "docker push org/img:1", "orca linear comment ABC-1 --body ok",
+    "curl -X POST https://hooks.slack.com/services/x -d @msg.json", "aws s3 rm s3://b/k --profile acme-prod", "terraform apply",
+    "kubectl delete pod x --context eks-prod", "./deploy.sh prod", "curl -X POST https://app.example.com/api/x"]) {
+    expect(`${c} → ${needs(c)}`).toBe(`${c} → ask`);
+  }
+  expect(needs("git push origin feature/x", ["запушь"])).toBe("allow");
+  expect(needs("gh pr create -t x -b y", ["create a PR"])).toBe("allow");
+  expect(needs("git push origin feature/x", ["не пушь пока"])).toBe("ask");
+  expect(needs("terraform apply", ["push"])).toBe("ask");
+});
+
+test("hard blocks: force-push to protected branches, mirror, root or home deletes", async () => {
+  for (const c of ["git push --force origin main", "git push --mirror origin", "git push origin :main", "rm -rf ~", "find / -delete"]) {
+    expect(`${c} → ${needs(c, ["push"])}`).toBe(`${c} → deny`);
+  }
+});
+
+test("attribution and Cyrillic in what is recorded or sent are refused", async () => {
+  expect(refusal("git commit -m 'Fix login\n\nCo-Authored-By: Claude <noreply@anthropic.com>'")).toContain("attribution");
+  expect(refusal("git commit -m 'Починил логин'")).toContain("Cyrillic");
+  expect(refusal("gh pr create -t 'Fix' -b 'Готово'")).toContain("Cyrillic");
+  expect(refusal("git commit -m 'Fix login'")).toBe(null);
+  expect(refusal("echo 'Готово'")).toBe(null);
+});
+
+test("a push warns about credentials and attribution in the unpushed commits", async () => {
+  const token = `ghp_${"a".repeat(36)}`;
+  const v = judge(bash("git push"), { config, messages: ["push"], currentBranch: "feature/x", pushed: { messages: "Fix", added: `+key = "${token}"` } });
+  expect(v.needs.length).toBe(1);
+  expect(v.needs[0].reason).toContain("GitHub token ghp_…aaaa");
+  expect(v.needs[0].reason).not.toContain(token);
+  expect(judge(bash("git push"), { config, messages: ["push"], pushed: { messages: "Fix login", added: "+const hi = \"Привет\"" } }).needs.length).toBe(0);
+  expect(judge(bash("git push"), { config, messages: ["push"], pushed: { messages: "Починил логин", added: "" } }).needs[0].reason).toContain("Cyrillic");
+});
+
+test("MCP: reads and local servers pass, writes ask", async () => {
+  for (const t of ["mcp__claude_ai_Google_Calendar__list_events", "mcp__claude_ai_Figma__get_screenshot", "mcp__claude_ai_Claude_Docs__export",
+    "mcp__claude_ai_Gmail__authenticate", "mcp__cmux-cua__click", "mcp__claude-in-chrome__navigate"]) {
+    expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → allow`);
+  }
+  for (const t of ["mcp__claude_ai_Google_Calendar__create_event", "mcp__claude_ai_Google_Calendar__respond_to_event", "mcp__slack__send_message",
+    "mcp__claude_ai_Figma__use_figma", "mcp__claude_ai_Claude_Docs__batch", "mcp__jira__create_issue"]) {
+    expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → ask`);
+  }
+  expect(mcpVerdict("mcp__slack__send_message", true)).toBe("allow");
+  expect(mcpVerdict("mcp__notes__save_note", undefined, ["notes"])).toBe("allow");
+  expect(judge({ tool: "mcp__claude_ai_Google_Calendar__create_event", input: {} }, { config }).needs[0].reason).toContain("Google_Calendar");
+});
+
+test("an approval in words covers only that action: push or a PR/issue post, nothing else", async () => {
+  for (const c of ["npm publish", "gh repo delete o/r --yes", "gh secret set X", "gh pr merge 1 --admin", "gh release create v1",
+    "curl -X POST https://hooks.slack.com/services/x -d {}", "glab mr merge 3", "pnpm -r publish", "npm --workspace x publish",
+    "python -m twine upload dist/*", "npx changeset publish", "mvn deploy", "docker buildx build --push -t x .", "git send-email a.patch",
+    "gh repo deploy-key add k.pub", "glab ci run", "curl $SLACK_WEBHOOK -d '{}'", "curl -X POST https://acme.webhook.office.com/x -d {}"]) {
+    expect(`${c} → ${needs(c, ["create a PR and push"])}`).toBe(`${c} → ask`);
+  }
+  expect(needs("gh pr create -t x -b y", ["create a PR and push"])).toBe("allow");
+  expect(needs("gh issue comment 3 -b ok", ["post it"])).toBe("allow");
+  expect(needs("git push origin feature/x", ["create a PR and push"])).toBe("allow");
+  expect(needs("mvn test")).toBe("allow");
+  expect(needs("docker compose up")).toBe("allow");
+});
+
+test("find with a name filter under home is allowed; without one it is blocked", async () => {
+  expect(needs("find ~ -name '*.pyc' -delete")).toBe("allow");
+  expect(needs("find ~ -delete")).toBe("deny");
+});
+
+test("MCP names: camelCase and prefixed reads pass, compound writes ask, each tool is its own approval", async () => {
+  for (const t of ["mcp__atlassian__getJiraIssue", "mcp__atlassian__searchJiraIssuesUsingJql", "mcp__slack__slack_read_channel", "mcp__notion__notion-fetch"]) {
+    expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → allow`);
+  }
+  for (const t of ["mcp__x__find_and_replace", "mcp__x__get_or_create_channel", "mcp__x__export_to_drive", "mcp__x__suggest_edits", "mcp__x__check_in"]) {
+    expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → ask`);
+  }
+  const draft = judge({ tool: "mcp__gmail__create_draft", input: {} }, { config }).needs[0].key;
+  const send = judge({ tool: "mcp__gmail__send_draft", input: {} }, { config }).needs[0].key;
+  expect(draft).not.toBe(send);
+});

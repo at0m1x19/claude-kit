@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-kit installer: status line + mods for Claude Code.
+# claude-kit installer: status line, mods and skills for Claude Code.
 # Safe to run again: it updates what is already installed.
 #
 #   ./install.sh               install or update everything
@@ -14,7 +14,7 @@ SETTINGS="$CLAUDE_DIR/settings.json"
 CONFIG="$CLAUDE_DIR/claude-kit.json"
 INSTALLED_LIST="$CLAUDE_DIR/claude-kit-installed.txt"
 MARKETPLACE="gr-kit"
-PLUGINS="prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form quiet-diff test-integrity verify-gate loop-breaker review-brake"
+MODS_DIR="$CLAUDE_DIR/claude-kit/plugins"
 MIN_VERSION="2.1.287"
 
 DO_STATUS=1; DO_GUARD=1; DO_SKILLS=1
@@ -111,55 +111,81 @@ fi
 
 # ---- mods -----------------------------------------------------------
 if [ $DO_GUARD -eq 1 ]; then
-  MOVED=0
-  MP_PATH=$(claude plugin marketplace list --json 2>/dev/null | jq -r --arg m "$MARKETPLACE" '.[] | select(.name == $m) | .path // .installLocation // ""' || true)
-  [ -n "$MP_PATH" ] && [ -d "$MP_PATH" ] && MP_PATH=$(cd "$MP_PATH" && pwd -P)
-  if [ -n "$MP_PATH" ] && [ "$MP_PATH" != "$KIT_DIR" ]; then
-    warn "marketplace $MARKETPLACE pointed at $MP_PATH; moving it to $KIT_DIR"
-    claude plugin marketplace remove "$MARKETPLACE" >/dev/null
-    MP_PATH=""
-    MOVED=1
+  command -v rsync >/dev/null 2>&1 || die "rsync not found"
+  git -C "$KIT_DIR" rev-parse -q --verify HEAD >/dev/null || die "$KIT_DIR has no commits; mods are installed from committed code"
+  if [ -n "$(git -C "$KIT_DIR" status --porcelain -- plugins)" ]; then
+    warn "plugins/ has uncommitted changes; they are not installed until you commit them"
   fi
-  if [ -n "$MP_PATH" ]; then
-    say "updating marketplace $MARKETPLACE"
-    claude plugin marketplace update "$MARKETPLACE" >/dev/null
-  else
-    say "adding marketplace $MARKETPLACE from $KIT_DIR"
-    claude plugin marketplace add "$KIT_DIR" >/dev/null
-    MOVED=1
-  fi
-  INSTALLED=$(claude plugin list --json 2>/dev/null) || die "claude plugin list failed; run it by hand to see why"
-  touch "$INSTALLED_LIST"
-  SKIPPED=""
-  FAILED=""
-  for name in $PLUGINS; do
-    id="$name@$MARKETPLACE"
-    if printf '%s' "$INSTALLED" | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null 2>&1; then
-      say "updating $id"
-      claude plugin update "$id" >/dev/null || warn "update failed; try: claude plugin update $id"
-      grep -qx "$name" "$INSTALLED_LIST" || echo "$name" >> "$INSTALLED_LIST"
-    elif [ "$MOVED" -eq 0 ] && grep -qx "$name" "$INSTALLED_LIST"; then
-      SKIPPED="$SKIPPED $name"
-    else
-      say "installing $id"
-      if claude plugin install "$id" >/dev/null; then
-        grep -qx "$name" "$INSTALLED_LIST" || echo "$name" >> "$INSTALLED_LIST"
-      else
-        warn "install failed; try: claude plugin install $id"
-        FAILED="$FAILED $name"
+  git -C "$KIT_DIR" cat-file -e HEAD:plugins 2>/dev/null || die "the last commit in $KIT_DIR has no plugins/ folder"
+  STAGE=$(mktemp -d)
+  trap 'rm -rf "$STAGE"' EXIT
+  git -C "$KIT_DIR" archive HEAD plugins | tar -x -C "$STAGE"
+  SHA=$(git -C "$KIT_DIR" rev-parse --short HEAD)
+
+  if claude plugin marketplace list --json 2>/dev/null | jq -e --arg m "$MARKETPLACE" 'any(.[]; .name == $m)' >/dev/null 2>&1; then
+    say "moving the mods off the $MARKETPLACE marketplace"
+    INSTALLED=$(claude plugin list --json 2>/dev/null) || die "claude plugin list failed; run it by hand to see why, then run the installer again"
+    if [ -f "$INSTALLED_LIST" ]; then
+      GONE=""
+      while IFS= read -r name; do
+        [ -n "$name" ] && [ -d "$STAGE/plugins/$name" ] || continue
+        printf '%s' "$INSTALLED" | jq -e --arg id "$name@$MARKETPLACE" 'any(.[]; .id == $id and .enabled != false)' >/dev/null 2>&1 || GONE="$GONE $name"
+      done < "$INSTALLED_LIST"
+      if [ -n "$GONE" ]; then
+        TMP=$(mktemp)
+        jq --arg gone "$GONE" '.disabledMods = (((.disabledMods // []) + ($gone | split(" ") | map(select(. != "")))) | unique)' "$CONFIG" > "$TMP"
+        cat "$TMP" > "$CONFIG"
+        rm -f "$TMP"
+        warn "kept off, as you had uninstalled or disabled them:$GONE (listed in disabledMods in $CONFIG)"
       fi
     fi
+    for id in $(printf '%s' "$INSTALLED" | jq -r --arg m "@$MARKETPLACE" '.[] | select(.id | endswith($m)) | .id'); do
+      claude plugin uninstall "$id" >/dev/null 2>&1 || warn "could not uninstall $id; run: claude plugin uninstall $id"
+    done
+    claude plugin marketplace remove "$MARKETPLACE" >/dev/null 2>&1 || warn "could not remove the $MARKETPLACE marketplace; run: claude plugin marketplace remove $MARKETPLACE"
+    rm -f "$INSTALLED_LIST"
+  fi
+
+  DISABLED=$(jq -r '(.disabledMods // [])[]' "$CONFIG" 2>/dev/null || true)
+  mkdir -p "$MODS_DIR"
+  DIRS=""
+  COUNT=0
+  OFF=""
+  for dir in "$STAGE"/plugins/*/; do
+    [ -f "$dir/.claude-plugin/plugin.json" ] || continue
+    name=$(basename "$dir")
+    if printf '%s\n' "$DISABLED" | grep -qx "$name"; then
+      rm -rf "${MODS_DIR:?}/$name"
+      OFF="$OFF $name"
+      continue
+    fi
+    rsync -a --delete --exclude .claude-plugin/types "$dir" "$MODS_DIR/$name/"
+    DIRS="${DIRS:+$DIRS:}$MODS_DIR/$name"
+    COUNT=$((COUNT + 1))
   done
-  if [ -n "$FAILED" ]; then
-    warn "mods that failed to install:$FAILED"
-  else
-    ok "mods installed or updated (check in a session: /plugin → Installed, /guard, /quote)"
+  for dir in "$MODS_DIR"/*/; do
+    [ -d "$dir" ] || continue
+    name=$(basename "$dir")
+    [ -d "$STAGE/plugins/$name" ] || rm -rf "${MODS_DIR:?}/$name"
+  done
+
+  [ -s "$SETTINGS" ] || echo '{}' > "$SETTINGS"
+  jq -e 'type == "object"' "$SETTINGS" >/dev/null 2>&1 || die "$SETTINGS is not a JSON object; fix it and run again"
+  CURRENT=$(jq -r '.env.CLAUDE_CODE_PLUGIN_DIRS // ""' "$SETTINGS")
+  OTHERS=$(printf '%s' "$CURRENT" | tr ':' '\n' | grep -vF "$MODS_DIR/" | grep -v '^$' | paste -sd: - || true)
+  VALUE="${OTHERS:+$OTHERS:}$DIRS"
+  if [ "$CURRENT" != "$VALUE" ]; then
+    STAMP=${STAMP:-$(date +%Y%m%d-%H%M%S)}
+    cp "$SETTINGS" "$SETTINGS.bak.$STAMP"
+    TMP=$(mktemp)
+    jq --arg v "$VALUE" '.env = ((.env // {}) + {CLAUDE_CODE_PLUGIN_DIRS: $v})' "$SETTINGS" > "$TMP"
+    cat "$TMP" > "$SETTINGS"
+    rm -f "$TMP"
   fi
-  if [ -n "$SKIPPED" ]; then
-    warn "not reinstalled, you removed them:$SKIPPED (to get one back: claude plugin install <name>@$MARKETPLACE)"
-  fi
+  ok "$COUNT mods from commit $SHA in $MODS_DIR (loaded through CLAUDE_CODE_PLUGIN_DIRS in $SETTINGS)"
+  [ -z "$OFF" ] || warn "left off (disabledMods in $CONFIG):$OFF"
 fi
 
 echo
-ok "done. Open a new Claude Code session to pick it up."
+ok "done. Open a new Claude Code session to pick it up; later installs reload the mods in open sessions too."
 echo "   Per-machine settings: $CONFIG"
