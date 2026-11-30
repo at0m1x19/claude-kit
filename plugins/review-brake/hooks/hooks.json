@@ -1,4 +1,4 @@
 {
-  "description": "review-brake: counts review rounds and stops loops that keep finding regressions",
+  "description": "review-brake: counts review rounds and nudges Claude out of loops that keep finding regressions",
   "modules": ["./brake.tsx"]
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "claude-code/testing";
-import { approvedBy, approves, messageFiles, outgoingText, requiredApprovals, textProblems } from "../hooks/rules.mjs";
+import { approvedBy, approves, messageFiles, outgoingText, requiredApprovals, textProblems } from "../hooks/publish.mjs";
 
 test("which commands need approval", async () => {
   expect(requiredApprovals("git commit -m 'Fix login'")).toEqual(["commit"]);

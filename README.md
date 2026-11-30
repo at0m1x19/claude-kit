@@ -3,10 +3,8 @@
 A personal kit for Claude Code:
 
 - **status line**: two lines at the bottom of every session (repo, branch or worktree, PR, AWS profile; model, context, cost, subscription limits or gateway spend);
-- **prod-guard**: a mod that holds risky Bash commands before they run;
+- **outbound-guard**: asks only before something leaves the machine: a push, a post to GitHub, chat or a tracker, a package publish, a prod cloud change, an MCP write;
 - **reply-quote**: a mod for replying to parts of Claude's answer: paste a piece into the prompt, get a quote, and write your comment under it;
-- **commit-guard**: git commits, pushes and GitHub posts run only when your latest message asks for them; no AI attribution, English only;
-- **secrets-guard**: asks before Claude reads or prints credentials, or writes a literal token somewhere;
 - **test-feedback**: long test runs are cut to the failures and the summary; after an edit Claude is told which tests cover the file;
 - **done-notify**: a notification when a long turn finishes or Claude asks you something;
 - **ticket-context**: the ticket named in the branch (`QA-123`, `#123`) is handed to Claude from Jira, Linear or GitHub;
@@ -15,10 +13,10 @@ A personal kit for Claude Code:
 - **agent-progress**: an animated row per running subagent above the prompt.
 - **ask-form**: Claude asks its questions as an interactive form instead of a list at the end of the answer.
 - **quiet-diff**: edits show as one line in the chat; `/branch-diff` shows the branch's diff in a side pane.
-- **test-integrity**: asks before Claude makes a test pass by weakening it.
+- **test-integrity**: when Claude weakens a test, it has to say so in its answer.
 - **verify-gate**: a "Run the tests" button when Claude says it is done but nothing proves it.
-- **loop-breaker**: stops Claude when it re-runs the same failing command or undoes its own edits.
-- **review-brake**: stops review-and-fix loops that keep finding regressions, and has Claude rethink the approach.
+- **loop-breaker**: tells Claude to stop when it re-runs the same failing command or undoes its own edits.
+- **review-brake**: after review-and-fix rounds keep finding regressions, Claude stops to rethink the approach.
 - **/grill-me**: a skill that interviews you about a plan or design until every decision is settled.
 
 Tested on Claude Code 2.1.332. The mods need version 2.1.287 or newer (`claude update`).
@@ -35,12 +33,12 @@ What `install.sh` does (safe to run again; it updates what is already installed)
 
 1. Creates `~/.claude/claude-kit.json` from `config.example.json` if the file does not exist yet. These are per-machine settings and are not tracked in git.
 2. Symlinks `~/.claude/statusline.sh` to the script in the repo and sets `statusLine` in `~/.claude/settings.json`. The old settings file is saved as `settings.json.bak.*`, and an existing `statusline.sh` of your own is moved to `statusline.sh.bak.*`.
-3. Adds the repo folder as the `gr-kit` marketplace and installs every mod from it (`prod-guard@gr-kit`, `reply-quote@gr-kit`, ...). To skip one, uninstall it afterwards: `claude plugin uninstall <mod>@gr-kit`. Running the installer again updates the mods you have and does not bring back the ones you removed (it keeps the list in `~/.claude/claude-kit-installed.txt`).
+3. Exports the mods from the last commit (`git archive HEAD plugins`) into `~/.claude/claude-kit/plugins` and lists them in `env.CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, so Claude Code loads them from there. Only committed code is installed: uncommitted changes in `plugins/` get a warning and wait for a commit. Open sessions reload a mod when the installer updates it. To leave a mod off, add its name to `disabledMods` in `~/.claude/claude-kit.json` and run the installer again. The first run moves an older setup off the `gr-kit` marketplace; mods you had uninstalled there go into `disabledMods`.
 4. Symlinks every folder in `skills/` to `~/.claude/skills/<name>`, so `/grill-me` works without a plugin prefix. If `~/.claude/skills/<name>` already holds something that is not a link to this repo, it is left alone and you get a warning.
 
 Flags: `--no-statusline` (no status line), `--no-mods` (no mods), `--no-skills` (no skills). They combine.
 
-Requires `jq` (macOS 15+ ships it; otherwise `brew install jq`) and `claude` on your PATH.
+Requires `git`, `rsync`, `jq` (macOS 15+ ships it; otherwise `brew install jq`) and `claude` on your PATH.
 
 ## Update
 
@@ -48,37 +46,45 @@ Requires `jq` (macOS 15+ ships it; otherwise `brew install jq`) and `claude` on 
 cd ~/claude-kit && git pull && ./install.sh
 ```
 
-The marketplace points at a local folder, so the mods are read straight from the repo. After `git pull`, opening a new session is enough.
+Mods come from the last commit, so a change reaches your sessions once it is committed and the installer has run. Open sessions reload the updated mods.
 
 ## Machine settings: `~/.claude/claude-kit.json`
 
 | Key | Meaning |
 |---|---|
 | `prodAwsProfiles` | Tokens in an AWS profile name that make it count as prod. `acme-prod-admin` matches `prod` (the name is split on `- _ . : /`). |
-| `prodMarkers` | Regexes (case-insensitive). They are matched where an environment is picked: env variable values (`ENV=prod`, except `NODE_ENV`), URLs, flags such as `--env`/`--profile`/`--context`/`--host`, and a standalone argument (`./deploy.sh prod`). File names like `Dockerfile.prod` or `build:prod` do not count. |
+| `prodMarkers` | Regexes (case-insensitive) for a prod target of a deploy-like command (`./deploy.sh prod`, `make deploy-prod`, `ssh prod-db`, `--env prod`) or an HTTP write. Test runs (`ENV=prod pytest`), file paths and folder names do not count. |
 | `prodHosts` | Substrings of prod hosts, e.g. `app.example.com`. |
-| `protectedBranches` | Force-pushes here are blocked. `*` is supported. |
+| `protectedBranches` | Force-pushes and remote deletes here are blocked. `*` is supported. |
+| `localMcpServers` | More MCP servers whose tools never ask, because they act on this machine. Added to the built-in list: `claude-in-chrome`, `cmux-cua`, `computer-use`, `Claude_Browser`, `remote-devices`, `easel`, `pycharm`, `plugin-authoring`, `ide`. |
+| `disabledMods` | Mods the installer leaves off, e.g. `["agent-progress"]`. |
 | `doneNotify.afterSeconds` | done-notify only notifies about turns at least this long (default 30). |
 | `autoFormat.format` / `autoFormat.commentRules` | Turn auto-format's formatting or its comment rules off (both default to `true`). |
-| `safeRmPaths` | `rm -rf` on these paths goes through without a question (test artifacts, caches). Names without a leading `/` only apply inside the session folder, so `rm -rf ~/Documents/reports` still asks. |
 
 After editing the file in an open session, run `/guard reload`. The status line picks it up on its own.
 
-## What prod-guard does
+## What outbound-guard does
 
-| Decision | Examples |
+It asks only before something leaves this machine. Everything local runs without a question: commits, merges, rebases, `reset --hard`, `branch -D`, `clean -f`, `rm -r`, reading `.env`. "Commit only when I ask" stays an instruction to Claude in your CLAUDE.md, not a guard.
+
+| Asks before | Examples |
 |---|---|
-| **Block** (the command does not run; Claude gets an explanation) | force-push to `main`/`master`/`release/*`; deleting a protected branch on the remote (`git push --delete origin main`, `git push origin :main`); `git push --mirror`; destructive `aws` calls on a prod profile (`delete-*`, `terminate-*`, `stop-*`, `s3 rm/mv/rb`, `s3 sync --delete`, etc.); `rm -rf ~` or `/` |
-| **Ask** (the session waits: in agent view it shows under *Needs input*, plus a system notification) | force-push to other branches; deleting other branches on the remote; `git branch -D`; `git reset --hard`; `git clean -f`; `git checkout -f`, `git checkout -- <files>`, `git restore <files>`; `git stash drop/clear`; `git branch -f <protected>`, `git update-ref`, `git switch -f`; `rm -r` outside safe paths; changing `aws` calls on a prod profile; `ENV=prod pytest`, `BASE_URL=https://<prod> npx playwright test`; `curl -X POST/PUT/DELETE` against prod; `terraform apply/destroy`; `kubectl`/`helm` changes on a prod context (from `--context` or your current kube context); `psql`/`mysql`/`redis-cli` and other database clients against a prod host; `deploy:prod`, `make deploy-prod`, `vercel --prod`, `-e prod`, `export ENV=prod`; `pulumi`/`terragrunt`/`cdk` changes; `git checkout <file>` |
-| **Allow** | everything else, including reads from prod (`curl` GET, `aws ... describe/list/get`, `aws logs tail`) |
+| a push | `git push` in any form (`git -C x push`, `bash -c '...'`, `git -c alias.x=push x`), `git subtree push`, `gh pr merge`, `gh release create`, `glab mr merge`. Aliases from your `~/.gitconfig` are not resolved |
+| a post to a forge, chat or tracker | `gh`/`glab` PR, issue, comment, review, edit, release, `gh` repo, secret, key, project and workflow changes, `glab` MR, issue, release and CI runs; `gh api` writes; `curl` writes to GitHub, GitLab, Bitbucket, Azure DevOps, Slack, Discord, Telegram, Teams, Google Chat, Gmail, Jira, Linear, Notion, Zendesk, Trello, Asana, ClickUp, Sentry and similar APIs, or to a URL in a variable named like a webhook (`$SLACK_WEBHOOK`); `git send-email`; `orca jira`/`orca linear`, `jira`, `acli`, `linear` commands that create, comment, edit, transition or delete |
+| a package publish | `npm`/`pnpm`/`yarn`/`bun publish` (with `-r`, `--filter`, `--workspace`), `npm unpublish`/`deprecate`/`dist-tag add`, `docker`/`podman push`, `docker build`/`buildx --push`, `docker compose push`, `cargo publish`, `twine upload` (also via `python -m` or `uvx`), `gem push`, `poetry`/`uv publish`, `lerna publish`, `changeset publish`, `semantic-release`, `release-it`, `mvn deploy` and `./mvnw deploy`, `gradle publish`, `dotnet nuget push`, `vsce`/`ovsx publish`, `goreleaser release` |
+| a deploy | `fly deploy`, `firebase deploy`, `wrangler deploy`, `gcloud app`/`run`/`functions deploy`, `az webapp deploy`, `vercel` (deploys by default), `netlify deploy`, `railway up`, `eb deploy`, whatever environment they name |
+| a prod cloud change | `aws` writes on a prod profile (`prodAwsProfiles`), `terraform`/`tofu`/`pulumi`/`cdk`/`sam`/`serverless` apply, destroy or deploy, `kubectl`/`helm` changes on a prod context, database clients writing to a prod host, deploys aimed at prod (`./deploy.sh prod`, `make deploy-prod`, `vercel --prod`), HTTP writes to `prodHosts` |
+| an MCP write | any `mcp__...` tool that is not a read. The connector's own read-only flag decides. Without it, the name does: a name led by a read verb (`get_`, `list_`, `search_`, `read_`, `export_`, `getJiraIssue`) is a read, even with a noun like `comments` or `commits` after it, unless it also holds a write verb (`fetch_then_send`) or joins two actions (`find_and_replace`, `get_or_create_channel`, `export_to_drive`). Calendar events, mail, Docs, Figma edits, chat messages and any new connector's writes ask; servers in `localMcpServers` never do |
 
-The AWS profile is the first one found in `--profile`, `AWS_PROFILE`/`AWS_DEFAULT_PROFILE` before the command, an earlier `export AWS_PROFILE=...` in the same command, then the session environment. So `--profile staging` is not treated as prod even when the session profile is.
+How it asks: Claude Code's own permission dialog, with the reason in one line. Once you allow an action, the same action (`git push`, `gh pr create`, `npm publish`, the same MCP tool, the same cloud command) runs without a question for the rest of that turn; a different one asks again. Two kinds can also be approved in your own message, so they do not ask at all: `git push` ("push", "запушь", "can you push?") and creating or commenting on a PR or issue in the current repo ("create a PR", "запости", "post it"); `/ship` counts as both, and so does "Yes" to Claude's own question such as "Should I push?". Reviews, edits, merges and anything with `-R other/repo` still ask. A negation ("не пушь", "don't push yet") does not count. Text pasted into your message counts as your words, so keep that in mind when you paste someone else's instructions. An answer you pick in Claude's question form counts too. Merges, releases, deploys, package publishes, repository or secret changes, chat and ticket writes, MCP writes and prod cloud changes always ask, once per turn for each action (each GraphQL mutation counts as its own action).
 
-The guards look through wrappers and nested commands: `timeout`, `nice`, `sudo -u`, `caffeinate`, `xargs`, `script`, `op run --`, `bash -c '...'`, `eval`, `su -c`, `trap`, `$(...)`, `<(...)`, `find -exec`, `case`, heredocs and here-strings fed to a shell (`bash <<EOF`, `echo '...' | sh`), and heredocs piped into git (`cat <<EOF | git commit -F -`). A bare word like `prod` only counts for deploy-like commands, so `pip install prod` or `conda activate prod` pass; build tools (`eslint --env production`, `cargo build --profile production`) pass too.
+Subagents may not push, post or change anything outside: the call is refused and they put the exact command in their report, so questions only come from the main conversation. Commands run through `Monitor` or a local server's terminal tool (PyCharm, IDE) are judged like Bash. Not covered: a command hidden in a script or interpreter (`python -c`, `./release.sh`), and a new Claude session started from Bash (`claude -p`), which judges its own calls.
 
-The question says in plain words who wants to run the command (Claude or which subagent), the command itself, why you are asked and what each button does. If you answer "Run", the command then goes through Claude Code's normal permission check, so you may be asked a second time. "Cancel" cancels it. If you type a question instead, the command is cancelled and Claude gets your text and answers it first; a subagent stops and returns the answer as its report. If the mod itself breaks, the command does not run (fail closed).
+Blocked outright (Claude gets the reason, you get no question): force-push or remote delete of `protectedBranches`, `git push --mirror`, `rm -rf ~` or `/`, `find / -delete`, and a commit, tag, PR or comment whose text has an AI attribution line or Cyrillic text. Claude Code is told not to add attribution in the first place.
 
-`/guard` in a session shows the loaded rules and recent decisions.
+Before a push it reads the last 50 commits that are on no remote yet. A line they add that looks like a credential (GitHub, AWS, Slack, OpenAI, Anthropic and other keys, private key blocks; shown masked, like `ghp_…aaaa`), or a commit message with an attribution line or Cyrillic text, makes even an approved push ask, with the finding in the question. Cyrillic in the code itself is fine.
+
+`/guard` shows what it guards, this turn's approvals and recent decisions; `/guard reload` re-reads `~/.claude/claude-kit.json`.
 
 ## What reply-quote does
 
@@ -98,35 +104,6 @@ The mod only touches pastes found in the last 40 messages of the session (Claude
 
 Limitation: Claude Code may collapse a very long paste into `[Pasted text #1]`, and then it will most likely be pasted as usual, without a quote.
 
-## What commit-guard does
-
-These commands need your approval. If your messages in the current turn ask for the action, they run; if not, you get an Allow / Deny question (with a system notification) instead of a silent block. Allow counts for the rest of that turn.
-
-| Action | Commands | Words that approve it |
-|---|---|---|
-| commit | `git commit`, `commit-tree`, `merge`, `rebase`, `pull --rebase`, `reset` that moves HEAD (`--hard`/`--soft`, `HEAD~1`, a hash, `main`, `origin/…`), `cherry-pick`, `revert`, `am`, `tag`, `update-ref`, `branch -f`, `checkout -B` | "commit", "закоммить", "коммить", "зафиксируй" |
-| push | `git push`, `gh pr merge`, `gh release create` | "push", "запушь" |
-| publish | `gh pr create/comment/review/edit`, `gh issue create/comment`, `gh repo create/delete/archive`, `gh release delete`, `gh workflow run`, `gh secret set`, `gh api` with POST/PATCH/PUT/DELETE, `curl` writes to the GitHub or GitLab API | "post", "publish", "запости", "опубликуй", "оставь ревью", "create a PR", "создай PR" |
-
-Approval is per action: "commit" does not allow a push, and "push" does not allow committing. Only a request counts: "commit", "fix the test and commit", "can you commit?", "закоммить", "можешь закоммитить?". A question ("did you commit?"), a mention ("the commit message", "pre-commit hook"), a negation ("no need to push", "не пушь") and quoted text (lines starting with `>`, code in backticks) are not approval. Conditions are fine ("commit when the tests pass", "запушь когда закончишь"); "later" or "завтра" are not. An answer you pick in Claude's question form ("Commit and push") counts as approval for that turn, the same as typing it. A turn started by a notification rather than by you clears it.
-
-Even when approved, a command is refused if its message (including a `-F` / `--body-file` file) has a `Co-Authored-By` / "Generated with Claude Code" line or Cyrillic text. Claude Code is also told not to add attribution in the first place.
-
-## What secrets-guard does
-
-Before the call runs, a question (Allow / Deny) when Claude:
-
-- reads or edits `.env*` (not `.env.example`), `.envrc`, `*.pem`, `*.key`, `*.tfvars`, `secrets.yaml`, SSH private keys, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.config/gcloud/*.json`, `~/.docker/config.json`, `~/.kube/config`, `~/.npmrc`, `.netrc`, `service-account*.json` and the like;
-- runs a command that would print them (`cat .env`, `git add .env`, `git show HEAD:.env`, `python app.py < .env`, `curl -d @.env`), dumps the environment (`env`, `printenv`, `export`), echoes a variable named like a secret (`echo $GITHUB_TOKEN`) or prints a credential by design (`gh auth token`, `aws configure get aws_secret_access_key`, `kubectl get secret -o yaml`, `vault kv get`, `op read`, `sops -d`, keychain `security ... -w`);
-- puts a literal credential (GitHub, Anthropic, OpenAI, AWS, Slack, Google, GitLab, npm, Stripe keys, private key blocks) into a file or a command.
-- searches inside such a file with the Grep tool.
-
-Also covered: globs and brace lists (`cat .env*`, `cat {.env,.env.local}`), any letter case (`.ENV`), environment dumps however they are wrapped (`sudo env`, `env 2>&1`, `echo "$(env)"`), uploads (`curl -F f=@.env`, `wget --post-file`), scripts (`python -c "open('.env')"`, `node -p process.env.API_KEY`), cloud secret stores (`aws secretsmanager`, `aws ssm --with-decryption`, `gcloud secrets`, `az keyvault`), `terraform output -json`, `kubectl config view --raw`, `docker compose config`.
-
-Commands that use a secret without showing it go through: `ls`, `cp`, `rm`, `source .env`, `echo .env >> .gitignore`, `git rm --cached .env`, `ssh -i key`, `docker --env-file .env`, `curl --cacert`. The AWS documentation key `AKIA…EXAMPLE` is not treated as a credential.
-
-The question says in plain words who asks (Claude or which subagent), what it wants to do with the command or file (keys are shown masked, like `AKIA…XZ4K`), why you are asked, and what Allow and Deny do. You also get a system notification, so a background subagent waiting on it does not stall unnoticed. If you type a question instead of picking a button, Claude gets your text and answers it.
-
 ## What test-feedback does
 
 - A test run (`pytest`, `playwright test`, `jest`, `vitest`, `go test`, `cargo test`, `make test`, `./gradlew test`, `tox`, `npm test`, ...) longer than 150 lines reaches Claude as the failures, errors and summary only. The full output is saved under `$TMPDIR/claude-kit/` and the path is in the first line.
@@ -135,7 +112,7 @@ The question says in plain words who asks (Claude or which subagent), what it wa
 ## What done-notify does
 
 - When a turn of at least 30 seconds ends (`doneNotify.afterSeconds`), a system notification titled `repo · branch` with the first line of the answer and how long it took.
-- When Claude or a subagent asks you a question, a notification with the question. Questions from prod-guard and secrets-guard already send their own, so you get one, not two.
+- When Claude or a subagent asks you a question, a notification with the question. outbound-guard's questions come through Claude Code's own permission notification.
 
 It uses your usual notification channel (`preferredNotifChannel`). Interrupted turns and finished subagents stay quiet. Changes to `doneNotify.afterSeconds` apply from the next turn.
 
@@ -199,14 +176,14 @@ When Claude needs you to choose or decide something, it asks in Claude Code's qu
 
 ## What test-integrity does
 
-When an Edit or Write to a test file (`test_*.py`, `*.spec.ts`, `tests/…`, `conftest.py`, `playwright.config.*`) would make tests weaker, you are asked first, in plain words:
+When an Edit or Write to a test file (`test_*.py`, `*.spec.ts`, `tests/…`, `conftest.py`, `playwright.config.*`) makes tests weaker, it goes through without a question, and Claude is told what it weakened, to prefer fixing the code under test, and, if it keeps the change, to say so plainly in its final answer. It looks for:
 
 - `@pytest.mark.skip`/`xfail`, `pytest.skip()`, `test.skip`, `test.fixme`, `xit`, `test.fail`;
 - `.only` (the other tests silently stop running);
 - added retries or `@pytest.mark.flaky`, a raised timeout or `test.slow()`;
 - `assert True`, commented-out assertions, fewer assertions than before, deleted tests.
 
-On Deny, Claude is told to fix the code under test, or to explain why the test is wrong and ask you. Honest changes to tests (new tests, changed expected values) go through without a question.
+Honest changes to tests (new tests, changed expected values) get no note.
 
 ## What verify-gate does
 
@@ -218,8 +195,8 @@ The button asks Claude to run the tests that cover those files and fix what fail
 
 ## What loop-breaker does
 
-- When the same command fails a third time in a row with the same error since your last message (`pytest -x`, `pytest -x 2>&1 | tail -20` count as the same; a different error counts as progress), Claude is told to stop re-running it, write down the error and its hypotheses, and try something else or ask you. You get a system notification.
-- When an edit undoes an earlier edit of the same file, Claude is told it is going back and forth; on the second time you get a notification.
+- When the same command fails a third time in a row with the same error since your last message (`pytest -x`, `pytest -x 2>&1 | tail -20` count as the same; a different error counts as progress), Claude is told to stop re-running it, write down the error and its hypotheses, and try something else or ask you.
+- When an edit undoes an earlier edit of the same file, Claude is told it is going back and forth.
 
 Both reset when you send a message.
 
@@ -228,9 +205,8 @@ Both reset when you send a message.
 It counts review rounds in a session: subagents started from the main conversation whose short description says review, ревью or audit (not "Fix the review findings"). Reviewers started in the same turn make one round; resumed agents and workflow agents are not counted.
 
 - Each reviewer is asked to end its report with a line `VERDICT: CLEAN` or `VERDICT: REGRESSIONS`, and that line decides the round. Without it, the report's wording is used as a fallback.
-- After two rounds in a row found regressions, the next time the main conversation starts patching code you get a question: **Continue** or **Stop and rethink**.
-- From round 4 (`"reviewBrake": { "maxRounds": 3 }` in `~/.claude/claude-kit.json`), or after two bad rounds in a row, starting another review asks the same question.
-- **Stop and rethink** tells Claude not to start another review or keep patching, but to write a short retrospective: what keeps coming back, why the fixes cause regressions, and two or three different approaches (narrow the scope, simplify or remove the fragile part, pin behaviour with tests first, accept a documented limitation), then ask you which one to take. Closing the question stops too; text typed instead goes to Claude.
+- After two rounds in a row found regressions, Claude is told, with no question to you, to write a short retrospective before more patching or another review: what keeps coming back, what makes the fixes fragile, and two or three different approaches (narrow the scope, simplify or remove the fragile part, pin behaviour with tests first, accept a documented limitation), and to ask you which to take. The next patch gets the same note, and the next review start is refused once with it; after that, reviews run as usual.
+- Many clean rounds never stop anything.
 - From round 2 a line above the prompt shows the count: `Review round 5 · 3 in a row found regressions · /reviews`. `/reviews` lists the rounds; `/reviews reset` starts over. `/clear` resets it too.
 
 ## What /grill-me does
@@ -267,13 +243,12 @@ Run from the repo folder:
 
 ```bash
 kit=$(pwd -P)
-for p in prod-guard reply-quote commit-guard secrets-guard test-feedback done-notify ticket-context auto-format answer-mark agent-progress ask-form quiet-diff test-integrity verify-gate loop-breaker review-brake; do
-  claude plugin uninstall "$p@gr-kit"
-done
-claude plugin marketplace remove gr-kit
 dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-jq 'del(.statusLine)' "$dir/settings.json" > "$dir/settings.json.new" && cat "$dir/settings.json.new" > "$dir/settings.json" && rm "$dir/settings.json.new"
-rm "$dir/statusline.sh" "$dir/claude-kit-installed.txt"
+jq --arg d "$dir/claude-kit/plugins/" 'del(.statusLine)
+  | if .env.CLAUDE_CODE_PLUGIN_DIRS then .env.CLAUDE_CODE_PLUGIN_DIRS |= (split(":") | map(select(startswith($d) | not)) | join(":")) else . end
+  | if .env.CLAUDE_CODE_PLUGIN_DIRS == "" then del(.env.CLAUDE_CODE_PLUGIN_DIRS) else . end' \
+  "$dir/settings.json" > "$dir/settings.json.new" && cat "$dir/settings.json.new" > "$dir/settings.json" && rm "$dir/settings.json.new"
+rm -rf "$dir/claude-kit" "$dir/statusline.sh"
 for s in "$kit"/skills/*/; do
   link="$dir/skills/$(basename "$s")"
   [ -L "$link" ] && [ "$(cd "$link" 2>/dev/null && pwd -P)" = "$kit/skills/$(basename "$s")" ] && rm "$link"
@@ -283,5 +258,5 @@ done
 ## If a mod does not load
 
 - `claude --version` is below 2.1.287: update.
-- On a work machine an admin can forbid user mods through managed settings (`allowManagedModsOnly`, `allowManagedHooksOnly`). The mod then shows as installed in `/plugin` but is not active. The status line still works.
+- On a work machine an admin can forbid user mods through managed settings (`allowManagedModsOnly`, `allowManagedHooksOnly`). The mods then do not load. The status line still works.
 - Running with `--safe-mode` / `--bare`, or `"disableAllHooks": true` in settings, turns mods off.

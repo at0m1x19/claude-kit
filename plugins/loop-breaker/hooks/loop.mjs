@@ -36,7 +36,6 @@ export function register(on) {
     const times = same ? (failures.get(key) ?? 0) + 1 : 1;
     failures.set(key, times);
     if (times < FAIL_LIMIT) return ran;
-    if (times === FAIL_LIMIT) await notify($, `The same command failed ${times} times: ${normalize(e.command).slice(0, 80)}`);
     return { ...ran, context: [...(ran.context ?? []), retryNote(normalize(e.command), times)] };
   }).catch(failOpen);
 
@@ -50,15 +49,8 @@ export function register(on) {
     if (!undoes) return ran;
     const times = (reverts.get(key) ?? 0) + 1;
     reverts.set(key, times);
-    if (times === 2) await notify($, `Claude keeps undoing its own edits in ${e.file_path}`);
     return { ...ran, context: [...(ran.context ?? []), revertNote(e.file_path, times)] };
   }).catch(failOpen);
-}
-
-async function notify($, text) {
-  try {
-    await $.ui.notify(text, { title: "loop-breaker: Claude may be stuck" });
-  } catch {}
 }
 
 function onlyAdded(before, after) {

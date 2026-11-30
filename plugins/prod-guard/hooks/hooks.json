@@ -1,4 +1,0 @@
-{
-  "description": "prod-guard: a tool.call hook on Bash that asks or blocks risky commands, plus a /guard command",
-  "modules": ["./guard.mjs"]
-}

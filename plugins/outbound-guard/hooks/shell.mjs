@@ -1,4 +1,3 @@
-// Shared by prod-guard, commit-guard and secrets-guard: keep the three copies identical.
 
 const MAX_DEPTH = 4;
 

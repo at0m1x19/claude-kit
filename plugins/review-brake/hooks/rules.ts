@@ -1,4 +1,3 @@
-export const DEFAULT_MAX_ROUNDS = 3
 
 const REVIEW = /\b(re-?)?review(s|er|ers|ing|ed)?\b|\baudit(s|ing|ed)?\b|(?<![а-яё])(ревью|аудит(?!ори)\S*)(?![а-яё])/i
 const FIXING = /^\s*(fix|apply|implement|address|resolve|patch|исправ|почини|примени)/i
@@ -48,22 +47,16 @@ export function badStreak(rounds: readonly RoundLike[]): number {
   return n
 }
 
-export function shouldBrake(rounds: readonly RoundLike[], maxRounds: number): boolean {
-  return rounds.length >= maxRounds || badStreak(rounds) >= 2
-}
-
 export function situation(rounds: readonly RoundLike[]): string {
   const streak = badStreak(rounds)
-  const tail = streak >= 2 ? `, and the last ${streak} rounds in a row found regressions caused by the previous fixes` : ''
+  const tail = streak >= 2 ? `, and the last ${streak} rounds in a row found regressions` : ''
   return `${rounds.length} review round${rounds.length === 1 ? '' : 's'} so far${tail}`
 }
 
 export const RETHINK = [
-  'review-brake: the user stopped the review-and-fix loop. Do not start another review and do not keep patching.',
-  'Instead, write a short retrospective for the user:',
-  '- which kinds of problems keep coming back across the rounds;',
-  '- why the fixes keep causing regressions (what part of the design makes them fragile);',
-  '- two or three different approaches, for example: narrow the scope, simplify or remove the fragile part,',
-  '  pin current behaviour with tests before changing it, or accept and document a limitation.',
-  'Then ask the user which approach to take.',
+  'Before another review or more patching, write the user a short retrospective:',
+  'which problems keep coming back, what part of the design makes the fixes fragile,',
+  'and two or three different approaches (narrow the scope, simplify or remove the fragile part,',
+  'pin current behaviour with tests first, or accept and document a limitation).',
+  'Ask the user which to take in your answer. If they want another review anyway, it will run.',
 ].join('\n')

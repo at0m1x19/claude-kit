@@ -16,12 +16,13 @@ function setup(on, answer = "Deny") {
   return seen;
 }
 
-test("skipping a test asks and is refused on Deny", async ($, on) => {
+test("skipping a test runs without a question and tells Claude to say so", async ($, on) => {
   const seen = setup(on);
   const out = await $.tool.call({ tool: "Edit", file_path: "tests/test_a.py", old_string: "def test_a():", new_string: "@pytest.mark.skip\ndef test_a():" });
-  expect(out.deny).toContain("fixing the code under test");
-  expect(seen.asked[0]).toContain("skips a test");
-  expect(seen.ran).toBe(0);
+  expect(out.context?.[0]).toContain("skips a test");
+  expect(out.context?.[0]).toContain("say so plainly in your final answer");
+  expect(seen.asked.length).toBe(0);
+  expect(seen.ran).toBe(1);
 });
 
 test("an honest test edit runs without a question", async ($, on) => {

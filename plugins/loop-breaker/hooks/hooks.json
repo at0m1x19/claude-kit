@@ -1,4 +1,4 @@
 {
-  "description": "loop-breaker: stops retry loops and back-and-forth edits",
+  "description": "loop-breaker: notes retry loops and back-and-forth edits",
   "modules": ["./loop.mjs"]
 }

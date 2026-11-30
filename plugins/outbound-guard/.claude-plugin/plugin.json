@@ -1,0 +1,8 @@
+{
+  "name": "outbound-guard",
+  "version": "0.1.0",
+  "description": "Asks before anything leaves the machine: git push, PR/issue/chat/ticket posts, package publishes, prod cloud changes and MCP writes. Subagents may not do these at all. Blocks force-push to protected branches and attribution or non-English text in what goes out.",
+  "author": { "name": "Egor Rachkovskii" },
+  "license": "MIT",
+  "keywords": ["mods", "git", "safety", "mcp"]
+}

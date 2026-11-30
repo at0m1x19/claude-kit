@@ -6,24 +6,14 @@
   "description": "Personal Claude Code kit: guards, feedback and context mods (status line is installed by install.sh)",
   "plugins": [
     {
-      "name": "prod-guard",
-      "source": "./plugins/prod-guard",
-      "description": "Asks or blocks risky Bash commands (prod AWS profiles, force-push, rm -rf, runs against prod)"
+      "name": "outbound-guard",
+      "source": "./plugins/outbound-guard",
+      "description": "Asks before anything leaves the machine: git push, PR/issue/chat/ticket posts, package publishes, prod cloud changes and MCP writes; subagents may not do these."
     },
     {
       "name": "reply-quote",
       "source": "./plugins/reply-quote",
       "description": "Paste part of Claude's answer into the prompt and it becomes a > quote for your inline reply"
-    },
-    {
-      "name": "commit-guard",
-      "source": "./plugins/commit-guard",
-      "description": "Git commits, pushes and GitHub posts run only when your latest message asks for that action; strips AI attribution and blocks non-English text in anything that leaves the machine."
-    },
-    {
-      "name": "secrets-guard",
-      "source": "./plugins/secrets-guard",
-      "description": "Asks before Claude reads or prints credentials (.env, keys, ~/.aws/credentials, env dumps) or writes a literal token into a file or command."
     },
     {
       "name": "test-feedback",
@@ -68,7 +58,7 @@
     {
       "name": "test-integrity",
       "source": "./plugins/test-integrity",
-      "description": "Asks before Claude weakens a test to make it pass: skip/xfail/only/fixme, removed or commented-out assertions, deleted tests, raised timeouts or retries."
+      "description": "When Claude weakens a test (skip/xfail/only/fixme, removed or commented-out assertions, deleted tests, raised timeouts or retries), it is told to prefer fixing the code and to say so plainly in its answer. Never asks."
     },
     {
       "name": "verify-gate",
@@ -78,12 +68,12 @@
     {
       "name": "loop-breaker",
       "source": "./plugins/loop-breaker",
-      "description": "Notices when Claude re-runs the same failing command or undoes its own edits, tells it to stop and rethink, and notifies you."
+      "description": "Notices when Claude re-runs the same failing command or undoes its own edits, and tells it to stop and rethink. Never asks or notifies."
     },
     {
       "name": "review-brake",
       "source": "./plugins/review-brake",
-      "description": "Stops review-fix loops: after several review rounds, or two reviews in a row that find regressions, it asks you before another review or more patching, and has Claude step back and rethink."
+      "description": "Counts review rounds; after two reviews in a row find regressions, Claude is told to write a short retrospective and ask you how to proceed. Never asks itself."
     }
   ]
 }

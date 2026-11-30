@@ -16,7 +16,7 @@ function setup(on) {
   return seen;
 }
 
-test("the third failure of the same command adds a stop note and notifies", async ($, on) => {
+test("the third failure of the same command adds a stop note without a notification", async ($, on) => {
   const seen = setup(on);
   for (let i = 1; i <= 2; i += 1) {
     const out = await $.tool.call({ tool: "Bash", command: "pytest -x | tail -20" });
@@ -24,7 +24,7 @@ test("the third failure of the same command adds a stop note and notifies", asyn
   }
   const third = await $.tool.call({ tool: "Bash", command: "pytest -x 2>&1" });
   expect(third.context?.[0]).toContain("failed 3 times");
-  expect(seen.notified).toBe(1);
+  expect(seen.notified).toBe(0);
   await $.prompt.submit({ text: "try again", origin: { kind: "composer" } });
   expect((await $.tool.call({ tool: "Bash", command: "pytest -x" })).context).toBeUndefined();
 });

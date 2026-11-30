@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { expect, test } from 'claude-code/testing'
-import { badStreak, isReview, shouldBrake, verdictOf } from '../hooks/rules'
+import { badStreak, isReview, verdictOf } from '../hooks/rules'
 
 const r = (...v) => ({ agents: v.map((verdict) => ({ verdict })) })
 
@@ -24,11 +24,9 @@ test('verdicts: the VERDICT line wins, wording is the fallback', async () => {
   }
 })
 
-test('streaks and limits', async () => {
+test('streaks', async () => {
   expect(badStreak([r('regressions'), r('clean'), r('regressions'), r('stopped'), r('regressions')])).toBe(2)
-  expect(shouldBrake([r('clean'), r('clean')], 3)).toBe(false)
-  expect(shouldBrake([r('regressions'), r('regressions')], 3)).toBe(true)
-  expect(shouldBrake([r('clean'), r('clean'), r('clean')], 3)).toBe(true)
+  expect(badStreak([r('regressions'), r('clean')])).toBe(0)
 })
 
 function setup(on, answer) {
@@ -62,7 +60,7 @@ const turn = ($, n) => $.turn.start({ prompt: `p${n}`, turnId: `t${n}` })
 const review = ($, n) => $.agent.spawn({ prompt: 'review the branch', description: `Review ${n}`, subagentType: 'general-purpose', background: true, fork: false, parentModel: 'm', provider: { plugin: 'engine', tier: 'core' } })
 const report = ($, id, text) => $.turn.complete({ answer: text, durationMs: 1, isAborted: false, reason: 'answer', turnId: `x${id}`, agentId: id })
 
-test('the reviewer is asked for a VERDICT line; two bad rounds stop the next main-loop patch and review', async ($, on) => {
+test('the reviewer is asked for a VERDICT line; two bad rounds tell Claude to rethink, without asking the user', async ($, on) => {
   const seen = setup(on, 'Stop and rethink')
   await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
   await turn($, 1)
@@ -75,11 +73,27 @@ test('the reviewer is asked for a VERDICT line; two bad rounds stop the next mai
   const sub = await $.tool.call({ tool: 'Edit', file_path: '/r/a.mjs', old_string: 'a', new_string: 'b', agentId: 'worker' })
   expect(sub.deny).toBeUndefined()
   const edit = await $.tool.call({ tool: 'Edit', file_path: '/r/a.mjs', old_string: 'a', new_string: 'b' })
-  expect(edit.deny).toContain('retrospective')
+  expect(edit.deny).toBeUndefined()
+  expect(edit.context?.[0]).toContain('retrospective')
   await turn($, 3)
   const third = await review($, 3)
-  expect(third.deny).toContain('Do not start another review')
+  expect(third.deny).toContain('the last 2 rounds in a row found regressions')
   expect(seen.spawned.length).toBe(2)
+  await review($, 3)
+  expect(seen.spawned.length).toBe(3)
+  expect(seen.asked.length).toBe(0)
+})
+
+test('many clean rounds never stop a review', async ($, on) => {
+  const seen = setup(on, 'Continue')
+  await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
+  for (let n = 1; n <= 5; n += 1) {
+    await turn($, n)
+    await review($, n)
+    await report($, `a${n}`, 'VERDICT: CLEAN')
+  }
+  expect(seen.spawned.length).toBe(5)
+  expect(seen.asked.length).toBe(0)
 })
 
 test('parallel reviewers in one turn are one round and keep their own verdicts', async ($, on) => {

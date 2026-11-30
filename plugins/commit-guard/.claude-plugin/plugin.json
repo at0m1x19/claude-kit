@@ -1,8 +1,0 @@
-{
-  "name": "commit-guard",
-  "version": "0.1.0",
-  "description": "Git commits, pushes and GitHub posts run only when your latest message asks for that action; strips AI attribution and blocks non-English text in anything that leaves the machine.",
-  "author": { "name": "Egor Rachkovskii" },
-  "license": "MIT",
-  "keywords": ["mods", "git", "safety"]
-}
