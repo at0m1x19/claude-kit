@@ -9,7 +9,14 @@ export const DEFAULT_LOCAL_SERVERS = Object.freeze(["claude-in-chrome", "cmux-cu
 export const DEFAULT_OWN_DATA_SERVERS = Object.freeze(["Figma", "Claude_Docs", "Google_Drive", "Google_Calendar", "Gmail", "Quizlet"]);
 
 const SENDS = /^(send|reply|forward|share|unshare|invite|publish|post|comment|notify|message|respond|rsvp|submit|email|mail|announce|broadcast|mention|permission|collaborator)$/;
-const RECIPIENT_KEYS = /^(attendees?|participants?|guests?|invitees?|recipients?|to|cc|bcc|emails?|emailaddress(es)?|sharewith|sharedwith|collaborators?)$/;
+const NOT_PEOPLE = /^(code|data|files?|assets?|mappings?)$/;
+const DRAFT_OK = /^(reply|forward|respond|message|email|mail|comment)$/;
+const RECIPIENT_KEYS = /^(to|cc|bcc|emails?|emailaddress(es)?|sharewith|sharedwith)$|(attendee|participant|guest|invitee|recipient|collaborator)s?(emails?)?$/;
+const NOTIFY_KEYS = /^(notificationlevel|sendupdates|sendnotifications?|notify(attendees|guests)?)$/;
+const QUIET = /^(none|no|false)$/i;
+const EVENT_CHANGE = /^(update|delete|remove|move|cancel|patch|reschedule|edit|modify|change)$/;
+const COMMENT_OBJECTS = /^(utterance|comments?|repl(y|ies)|thread)$/i;
+const MAX_DEPTH = 8;
 
 /** { server, name } of an MCP tool name, or null for any other tool. */
 export function mcpParts(tool) {
@@ -26,12 +33,32 @@ function bareServer(name) {
   return name.replace(/^claude_ai_/i, "").toLowerCase();
 }
 
-function hasRecipients(value, depth = 0) {
-  if (!value || typeof value !== "object" || depth > 3) return false;
-  return Object.entries(value).some(([k, v]) => {
-    const filled = Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : v !== null && v !== undefined;
-    return (RECIPIENT_KEYS.test(k.replace(/[_-]/g, "").toLowerCase()) && filled) || hasRecipients(v, depth + 1);
-  });
+function filled(v) {
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "string") return v.trim() !== "";
+  return v !== null && typeof v === "object" && Object.keys(v).length > 0;
+}
+
+function someEntry(value, test, depth = 0) {
+  if (!value || typeof value !== "object" || depth > MAX_DEPTH) return false;
+  return Object.entries(value).some(([k, v]) => test(k.replace(/[_-]/g, "").toLowerCase(), v) || someEntry(v, test, depth + 1));
+}
+
+function hasRecipients(input) {
+  return someEntry(input, (k, v) => RECIPIENT_KEYS.test(k) && filled(v));
+}
+
+function addsComment(input) {
+  return someEntry(input, (k, v) => (/^(object|kind|type)$/.test(k) && COMMENT_OBJECTS.test(String(v))) || (k === "answering" && filled(v)));
+}
+
+function quiet(input) {
+  return someEntry(input, (k, v) => NOTIFY_KEYS.test(k) && (v === false || QUIET.test(String(v))));
+}
+
+function sends(w, is) {
+  const draft = w.some((x) => /^drafts?$/.test(x));
+  return w.some((x, i) => is(SENDS)(x) && !(x === "send" && NOT_PEOPLE.test(w[i + 1] ?? "")) && !(draft && is(DRAFT_OK)(x)));
 }
 
 function words(name) {
@@ -44,11 +71,12 @@ export function mcpVerdict(tool, isReadOnly, localServers = DEFAULT_LOCAL_SERVER
   if (!parts || isLocalServer(tool, localServers) || isReadOnly === true) return "allow";
   const w = words(parts.name);
   if (/^((create|start|end)_session|complete_authentication)$/.test(w.join("_"))) return "allow";
-  const is = (re) => (x) => re.test(x) || re.test(x.replace(/e?s$/, ""));
+  const is = (re) => (x) => re.test(x) || re.test(x.replace(/s$/, "")) || re.test(x.replace(/es$/, ""));
   if (!writes(w, is)) return "allow";
   if (!ownDataServers.some((s) => bareServer(s) === bareServer(parts.server))) return "ask";
-  if (w.some(is(SENDS))) return "ask";
-  return !w.includes("draft") && hasRecipients(input) ? "ask" : "allow";
+  if (sends(w, is) || addsComment(input)) return "ask";
+  if (w.some((x) => /^(events?|meetings?)$/.test(x)) && w.some(is(EVENT_CHANGE)) && !quiet(input)) return "ask";
+  return !w.some((x) => /^drafts?$/.test(x)) && hasRecipients(input) ? "ask" : "allow";
 }
 
 function writes(w, is) {

@@ -1,4 +1,4 @@
 {
-  "description": "outbound-guard: asks before pushes, posts, publishes, prod cloud changes and MCP writes",
+  "description": "outbound-guard: asks before pushes, posts and MCP calls that may reach other people",
   "modules": ["./guard.mjs"]
 }

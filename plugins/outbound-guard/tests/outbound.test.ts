@@ -87,6 +87,31 @@ test("MCP: reads, local servers and edits of own data pass; anything that may re
   expect(judge({ tool: event, input: {} }, { config }).needs.length).toBe(0);
 });
 
+test("MCP own data: invites by any field name, event changes, comments and drafts", async () => {
+  const cal = "mcp__claude_ai_Google_Calendar__";
+  const v = (t: string, input?: object) => mcpVerdict(t, undefined, undefined, undefined, input);
+  expect(v(`${cal}create_event`, { summary: "Sync", attendeeEmails: ["a@b.c"] })).toBe("ask");
+  expect(v(`${cal}update_event`, { eventId: "1", addedAttendeeEmails: ["a@b.c"] })).toBe("ask");
+  expect(v(`${cal}update_event`, { eventId: "1", addedAttendees: [{ email: "a@b.c" }], notificationLevel: "NONE" })).toBe("ask");
+  expect(v(`${cal}create_event`, { summary: "Focus", attendees: [], guestPermissions: { guestsCanModify: true } })).toBe("allow");
+  expect(v(`${cal}update_event`, { eventId: "1", startTime: "2026-12-01T10:00:00" })).toBe("ask");
+  expect(v(`${cal}delete_event`, { eventId: "1", notificationLevel: "ALL" })).toBe("ask");
+  expect(v(`${cal}update_event`, { eventId: "1", summary: "x", notificationLevel: "NONE" })).toBe("allow");
+  expect(v(`${cal}delete_event`, { eventId: "1", notificationLevel: "NONE" })).toBe("allow");
+  expect(v("mcp__claude_ai_Google_Drive__create_invites")).toBe("ask");
+  expect(v("mcp__claude_ai_Gmail__send_messages")).toBe("ask");
+  expect(v("mcp__claude_ai_Figma__send_code_to_figma", { fileKey: "k" })).toBe("allow");
+  expect(v("mcp__claude_ai_Figma__send_code_connect_mappings")).toBe("allow");
+  expect(v("mcp__claude_ai_Claude_Docs__create", { object: "utterance", text: "hi" })).toBe("ask");
+  expect(v("mcp__claude_ai_Claude_Docs__batch", { batch: [{ object: "utterance" }] })).toBe("ask");
+  expect(v("mcp__claude_ai_Claude_Docs__update", { answering: "r1", payload: "x" })).toBe("ask");
+  expect(v("mcp__claude_ai_Claude_Docs__create", { object: "project" })).toBe("allow");
+  expect(v("mcp__claude_ai_Gmail__create_reply_draft", { to: "a@b.c" })).toBe("allow");
+  expect(v("mcp__claude_ai_Gmail__send_draft")).toBe("ask");
+  expect(v(`${cal}create_event`, { a: { b: { c: { d: { e: { attendees: ["x"] } } } } } })).toBe("ask");
+  expect(judge({ tool: `${cal}delete_event`, input: { eventId: "1" } }, { config }).needs[0].reason).toContain("notificationLevel is NONE");
+});
+
 test("an approval in words covers only that action: push or a PR/issue post, nothing else", async () => {
   for (const c of ["gh repo delete o/r --yes", "gh secret set X", "gh pr merge 1 --admin", "gh release create v1",
     "curl -X POST https://hooks.slack.com/services/x -d {}", "glab mr merge 3", "git send-email a.patch",

@@ -53,7 +53,7 @@ mkdir -p "$CLAUDE_DIR"
 # ---- shared config ----------------------------------------------------------
 if [ ! -f "$CONFIG" ]; then
   cp "$KIT_DIR/config.example.json" "$CONFIG"
-  ok "config created: $CONFIG (edit prod profiles and hosts for this machine)"
+  ok "config created: $CONFIG (edit protected branches and MCP servers for this machine)"
 else
   ok "config kept: $CONFIG"
 fi

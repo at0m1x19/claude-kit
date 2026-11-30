@@ -32,7 +32,8 @@ export function judge(call, ctx) {
   if (call.tool !== "Bash") {
     if (mcp(call, ctx) === "allow") return { needs: [] };
     const { server, name } = mcpParts(call.tool);
-    return { needs: [{ key: `mcp:${server}:${name}`, reason: `may reach other people through the ${server.replace(/^claude_ai_/, "")} connector (${name})` }] };
+    const hint = /event/i.test(name) ? "; event changes notify attendees unless notificationLevel is NONE" : "";
+    return { needs: [{ key: `mcp:${server}:${name}`, reason: `may reach other people through the ${server.replace(/^claude_ai_/, "")} connector (${name})${hint}` }] };
   }
   const command = String(call.input?.command ?? "");
   const rule = classify(command, ctx);
