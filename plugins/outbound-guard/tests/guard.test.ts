@@ -50,7 +50,7 @@ test("MCP calls that may reach people ask; reads and own-data edits pass", async
   await say($, "plan my week");
   expect((await $.tool.check({ tool: "mcp__claude_ai_Google_Calendar__list_events", input: {} })).decision).toBe("allow");
   expect((await $.tool.check({ tool: "mcp__claude_ai_Claude_Docs__update", input: { payload: { ops: [] } } })).decision).toBe("allow");
-  expect((await $.tool.check({ tool: "mcp__claude_ai_Claude_Docs__create", input: { object: "utterance", payload: {} } })).decision).toBe("ask");
+  expect((await $.tool.check({ tool: "mcp__slack__send_message", input: { text: "hi" } })).decision).toBe("ask");
   expect((await $.tool.check({ tool: "mcp__claude_ai_Google_Calendar__create_event", input: { summary: "Focus" } })).decision).toBe("ask");
   expect((await $.tool.check({ tool: "mcp__claude_ai_Figma__use_figma", input: {} })).decision).toBe("allow");
   expect((await $.tool.check({ tool: "mcp__slack__send_message", input: {}, isReadOnly: true })).decision).toBe("allow");
@@ -66,11 +66,11 @@ test("a subagent may not push even when the user asked for it", async ($, on) =>
   expect(local).toEqual({ result: "ran" });
 });
 
-test("attribution is refused, and a credential in unpushed commits makes even an approved push ask", async ($, on) => {
+test("commit text is not checked, and a credential in unpushed commits makes even an approved push ask", async ($, on) => {
   setup(on, { unpushed: `Fix\n+token = "ghp_${"b".repeat(36)}"` });
   await say($, "commit and push");
   const commit = await checkBash($, "git commit -m 'Fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>'");
-  expect(commit.decision).toBe("deny");
+  expect(commit.decision).toBe("allow");
   const push = await checkBash($, "git push");
   expect(push.decision).toBe("ask");
   expect(push.reason).toContain("ghp_…bbbb");

@@ -1,9 +1,5 @@
-import { extractHeredocs, gitSubcommand, HTTP_CLIENTS, httpRequest, segments, splitParts } from "./shell.mjs";
+import { gitSubcommand, HTTP_CLIENTS, httpRequest, segments } from "./shell.mjs";
 
-const COMMIT_SUBS = new Set(["commit", "commit-tree", "merge", "rebase", "reset", "cherry-pick", "revert", "am", "tag", "filter-branch",
-  "filter-repo", "replace", "update-ref"]);
-const ABORT_ONLY = new Set(["--abort", "--quit", "--skip"]);
-const TAG_LISTING = /^(-l|--list|-n\d*|--contains|--no-contains|--merged|--no-merged|--points-at|--sort(=.*)?|--format(=.*)?|-v|--verify|--column|--no-column|-i|--ignore-case)$/;
 const GH_PUBLISH = {
   pr: new Set(["create", "comment", "review", "edit", "close", "reopen", "ready", "lock", "unlock", "revert", "update-branch"]),
   issue: new Set(["create", "comment", "edit", "close", "reopen", "delete", "transfer", "lock", "unlock", "pin", "unpin"]),
@@ -23,19 +19,10 @@ const GH_PUBLISH = {
 };
 const GH_NESTED = { repo: { "deploy-key": new Set(["add", "delete"]) }, issue: { develop: true } };
 const OUTBOUND_HOSTS = /(hooks\.slack\.com|slack\.com\/api|discord(app)?\.com\/api|api\.telegram\.org|graph\.microsoft\.com|webhook\.office\.com|chat\.googleapis\.com|gmail\.googleapis\.com|\.atlassian\.net|api\.linear\.app|api\.notion\.com|api\.bitbucket\.org|dev\.azure\.com|\.visualstudio\.com|\.zendesk\.com\/api|api\.trello\.com|app\.asana\.com\/api|api\.clickup\.com|sentry\.io\/api|api\.sendgrid\.com|api\.mailgun\.net|api\.twilio\.com|api\.pagerduty\.com|api\.opsgenie\.com)/i;
-const WEBHOOK_VAR = /^\$\{?\w*(WEBHOOK|HOOK_URL|SLACK|TEAMS|DISCORD|TELEGRAM|JIRA|ATLASSIAN|CONFLUENCE|LINEAR|NOTION|GITHUB|GITLAB)\w*\}?/i;
-const TRACKER_PATH = /\/rest\/(api|agile)\/(\d+|latest)\//i;
-const RPC_SEND = /(^|\.)(send|post|update|delete|upload|add|invite|publish|create|share|reply|remove|archive)([A-Z_]\w*)?$/;
+const WEBHOOK_VAR = /^\$\{?\w*(WEBHOOK|HOOK_URL|SLACK|TEAMS|DISCORD)\w*\}?/i;
 const TICKET_CLIS = new Set(["jira", "acli", "linear"]);
 const TICKET_WRITE = /^(create|new|add|comment|update|edit|set|transition|move|assign|unassign|delete|remove|close|reopen|link|attach|upload|post|send|log|archive)$/i;
 const FORGE_API = /(api\.github\.com|github\.com\/api|gitlab\.[^/\s]*\/api|\/\/[^/\s]*(github|gitlab|ghe|git\.)[^/\s]*\/api\/(v[34]\/|graphql))/i;
-
-export function aliasExpanded(args) {
-  const { sub, rest } = gitSubcommand(args);
-  const defs = args.map((a, i) => (args[i - 1] === "-c" ? /^alias\.([\w-]+)=(.+)$/.exec(a) : null)).filter(Boolean);
-  const hit = defs.find((d) => d[1] === sub);
-  return hit ? [...hit[2].replace(/^!/, "").trim().split(/\s+/).filter((w) => w !== "git"), ...rest] : args;
-}
 
 const glabVerbs = (verbs, kind = "publish") => Object.fromEntries(verbs.map((v) => [v, kind]));
 const GLAB = {
@@ -59,34 +46,12 @@ function glabAction(args) {
   return GLAB[group]?.[verb] ?? null;
 }
 
-function looksLikeRef(a) {
-  return /^(HEAD|@)([~^]\d*|@\{[^}]*\})+$/.test(a) || /^@\{[^}]+\}$/.test(a) || /^(ORIG_HEAD|FETCH_HEAD|MERGE_HEAD)$/.test(a)
-    || (/^[0-9a-f]{6,40}$/.test(a) && /\d/.test(a)) || /^(origin|upstream)\/[\w./-]+$/.test(a) || /^(main|master|develop|trunk)$/.test(a)
-    || /^v\d+(\.\d+)*$/.test(a);
-}
-
 function gitAction(args) {
-  const aliased = aliasExpanded(args);
-  const { sub, rest } = gitSubcommand(aliased);
+  const { sub, rest } = gitSubcommand(args);
   if (sub === "push") return rest.some((a) => a === "--dry-run" || a === "-n") ? null : "push";
   if ((sub === "subtree" || sub === "lfs") && rest[0] === "push") return "push";
   if (sub === "send-email") return rest.some((a) => a === "--dry-run") ? null : "publish";
-  if (sub === "pull") return rest.some((a) => /^(--rebase(=.*)?|-r|--no-ff)$/.test(a)) ? "commit" : null;
-  if (sub === "branch" && rest.some((a) => /^-[a-zA-Z]*[fMC]/.test(a) || a === "--force")) return "commit";
-  if ((sub === "checkout" && rest.includes("-B")) || (sub === "switch" && rest.some((a) => /^-[a-zA-Z]*C/.test(a) || a === "--force-create"))) return "commit";
-  if (!COMMIT_SUBS.has(sub)) return null;
-  if (rest.some((a) => ABORT_ONLY.has(a))) return null;
-  if (sub === "commit" && rest.includes("--dry-run")) return null;
-  if (sub === "tag" && rest.every((a) => TAG_LISTING.test(a) || !a.startsWith("-") && rest.some((f) => TAG_LISTING.test(f)))) return null;
-  if (sub === "replace" && (rest.length === 0 || rest.some((a) => a === "-l" || a === "--list"))) return null;
-  if (sub === "reset") {
-    const positional = rest.filter((a) => !a.startsWith("-"));
-    const paths = rest.includes("--") && rest.indexOf("--") < rest.length - 1;
-    const movesHead = !paths && (rest.some((a) => /^--(soft|hard|mixed|merge|keep)$/.test(a))
-      || (positional.length === 1 && looksLikeRef(positional[0])));
-    if (!movesHead) return null;
-  }
-  return "commit";
+  return null;
 }
 
 function ghAction(args) {
@@ -108,15 +73,6 @@ function ghAction(args) {
   return null;
 }
 
-/** The URL an HTTP call sends to a forge, chat or tracker through, or null. A send in the query string counts too. */
-function httpSend(seg) {
-  const target = seg.args.find((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a) || TRACKER_PATH.test(a));
-  if (!target) return null;
-  if (httpRequest(seg).writes) return target;
-  const method = target.replace(/^\w+:\/\/[^/]*/, "").split("?")[0].split("/").filter(Boolean).pop() ?? "";
-  return OUTBOUND_HOSTS.test(target) && RPC_SEND.test(method) ? target : null;
-}
-
 function ticketAction(seg) {
   const words = seg.cmd === "orca" && /^(jira|linear)$/.test(seg.args[0] ?? "") ? seg.args.slice(1) : TICKET_CLIS.has(seg.cmd) ? seg.args : null;
   return words && words.filter((a) => !a.startsWith("-")).slice(0, 3).some((w) => TICKET_WRITE.test(w)) ? "publish" : null;
@@ -130,9 +86,11 @@ export function outboundActions(command) {
   for (const seg of segments(String(command ?? ""))) {
     let kind = null;
     let key = "";
-    if (seg.cmd === "git") {
+    if (seg.cmd === "git" && seg.args.some((a, i) => /^alias\./i.test(a) && (seg.args[i - 1] === "-c" || /^--config-env$/.test(seg.args[i - 1] ?? "")))) {
+      [kind, key] = ["other", "git -c alias"];
+    } else if (seg.cmd === "git") {
       const action = gitAction(seg.args);
-      const { sub } = gitSubcommand(aliasExpanded(seg.args));
+      const { sub } = gitSubcommand(seg.args);
       if (action === "push") [kind, key] = sub === "push" ? ["push", "git push"] : ["other", `git ${sub} push`];
       else if (action === "publish") [kind, key] = ["other", `git ${sub}`];
     } else if (seg.cmd === "gh" || seg.cmd === "glab") {
@@ -145,8 +103,8 @@ export function outboundActions(command) {
         const elsewhere = seg.args.some((a) => /^(-R|--repo)(=|$)/.test(a));
         kind = POSTS.test(key) && !elsewhere ? "post" : "other";
       }
-    } else if (HTTP_CLIENTS.has(seg.cmd)) {
-      const target = httpSend(seg);
+    } else if (HTTP_CLIENTS.has(seg.cmd) && httpRequest(seg).writes) {
+      const target = seg.args.find((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a));
       if (target) [kind, key] = ["other", `${seg.cmd} ${target.replace(/^\w+:\/\//, "").split(/[/?]/)[0]}`];
     } else if (ticketAction(seg)) {
       [kind, key] = ["other", [seg.cmd, ...seg.args.filter((a) => !a.startsWith("-")).slice(0, 2)].join(" ")];
@@ -154,20 +112,6 @@ export function outboundActions(command) {
     if (kind && !out.some((o) => o.key === key)) out.push({ kind, key });
   }
   return out;
-}
-
-/** The kinds of approval a command needs: "commit", "push", "publish". */
-export function requiredApprovals(command) {
-  const needed = new Set();
-  for (const seg of segments(String(command ?? ""))) {
-    const action = seg.cmd === "git" ? gitAction(seg.args)
-      : seg.cmd === "gh" ? ghAction(seg.args)
-      : seg.cmd === "glab" ? glabAction(seg.args)
-      : HTTP_CLIENTS.has(seg.cmd) && httpSend(seg) ? "publish"
-      : ticketAction(seg);
-    if (action) needed.add(action);
-  }
-  return [...needed];
 }
 
 const L = "a-zа-яё";
@@ -288,70 +232,4 @@ export function approvedBy(kind, messages) {
     if (d !== null) verdict = d;
   }
   return verdict === true;
-}
-
-const ATTRIBUTION = /co-authored-by:|generated with \[?claude|🤖 generated|noreply@anthropic\.com/i;
-const CYRILLIC = /[Ѐ-ӿ]/;
-
-/** Attribution anywhere in the command, or Cyrillic in the message text. */
-export function textProblems(message, command = message) {
-  const problems = [];
-  if (ATTRIBUTION.test(message) || ATTRIBUTION.test(command)) {
-    problems.push("it contains an AI attribution line (Co-Authored-By / Generated with Claude Code); remove it");
-  }
-  if (CYRILLIC.test(message)) problems.push("it contains non-English (Cyrillic) text; everything that leaves this machine must be in English");
-  return problems;
-}
-
-const GIT_MESSAGE = /^(-m|--message|-[a-zA-Z]*m)$/;
-const GH_MESSAGE = /^(-t|--title|-b|--body|--notes|-n|--subject)$/;
-const GLAB_MESSAGE = /^(-t|--title|-d|--description|-m|--message)$/;
-const ATTACHED = /^(?:-[a-zA-Z]*m(?=\S)|--message=|--title=|--body=|--notes=|--subject=|--description=)(.+)$/s;
-const GH_ATTACHED = /^(?:-[bt](?=\S))(.+)$/s;
-const FIELD = /^(-f|-F|--field|--raw-field)$/;
-const FIELD_ATTACHED = /^(?:-[fF]|--field=|--raw-field=)((body|title|message)=.+)$/s;
-
-/** The message text a command sends: -m, --title, --body, api fields, heredocs fed to git or gh. */
-export function outgoingText(command) {
-  const parts = [];
-  for (const seg of segments(String(command ?? ""))) {
-    if (ticketAction(seg)) parts.push(seg.args.join(" "));
-    if (seg.cmd !== "git" && seg.cmd !== "gh" && seg.cmd !== "glab" && !HTTP_CLIENTS.has(seg.cmd)) continue;
-    const { sub, rest } = seg.cmd === "git" ? gitSubcommand(seg.args) : { sub: "", rest: seg.args };
-    if (seg.cmd === "git" && !["commit", "tag", "notes", "merge", "revert"].includes(sub)) continue;
-    const flag = seg.cmd === "git" ? GIT_MESSAGE : seg.cmd === "glab" ? GLAB_MESSAGE : GH_MESSAGE;
-    rest.forEach((a, i) => {
-      const prev = rest[i - 1] ?? "";
-      if (flag.test(prev) || (FIELD.test(prev) && /^((body|title|message)=|query=\s*mutation\b)/.test(a))
-        || /^(-d|--data|--data-raw|--data-binary|--data-urlencode|--json|-F|--form|--form-string)$/.test(prev)) parts.push(a);
-      if (/^--(data-raw|data|json)=/.test(a)) parts.push(a.replace(/^--[\w-]+=/, ""));
-      const attached = ATTACHED.exec(a) ?? (seg.cmd === "gh" ? GH_ATTACHED.exec(a) ?? FIELD_ATTACHED.exec(a) : null);
-      if (attached) parts.push(attached[1]);
-    });
-  }
-  const { flat, bodies } = extractHeredocs(String(command ?? ""));
-  const top = splitParts(flat);
-  top.forEach((p, i) => {
-    if (!/\b(git|gh|glab)\b/.test(p.text)) return;
-    const feeder = i > 0 && top[i - 1].sep === "|" ? top[i - 1].text : "";
-    if (/^\s*(echo|printf)\b/.test(feeder)) parts.push(feeder);
-    const fed = [p.text, feeder].join(" ");
-    for (const m of fed.matchAll(/<<heredoc(\d+)/g)) parts.push(bodies[Number(m[1])] ?? "");
-  });
-  return parts.join("\n");
-}
-
-/** Files whose content becomes the message: git commit -F, gh --body-file / -F. */
-export function messageFiles(command) {
-  const files = [];
-  for (const seg of segments(String(command ?? ""))) {
-    if (seg.cmd !== "git" && seg.cmd !== "gh") continue;
-    seg.args.forEach((a, i) => {
-      const next = seg.args[i + 1];
-      if ((a === "-F" || a === "--file" || a === "--body-file" || a === "--notes-file") && next && next !== "-" && !next.includes("=")) files.push(next);
-      const eq = /^--(file|body-file|notes-file)=(.+)$/.exec(a);
-      if (eq && eq[2] !== "-") files.push(eq[2]);
-    });
-  }
-  return files;
 }

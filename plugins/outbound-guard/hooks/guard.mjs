@@ -1,7 +1,7 @@
 import { normalizeConfig } from "./rules.mjs";
 import { isLocalServer } from "./mcp.mjs";
-import { isOutbound, judge, question, refusal, SUBAGENT_DENY } from "./outbound.mjs";
-import { messageFiles, outboundActions, ownWords, requiredApprovals } from "./publish.mjs";
+import { isOutbound, judge, question, SUBAGENT_DENY } from "./outbound.mjs";
+import { outboundActions, ownWords } from "./publish.mjs";
 
 const USER_ORIGINS = new Set(["composer", "bridge", "sdk", "slack-ping"]);
 const ACTION_COMMANDS = /^(commit|push|pr|publish|commit[-_](and[-_])?push([-_]pr)?|commit[-_]pr|push[-_]pr|create[-_]pr|open[-_]pr)$/i;
@@ -100,19 +100,6 @@ function asCall(e) {
 async function check($, e, next) {
   await ensureConfig($);
   const call = asCall(e);
-  if (call.tool === "Bash") {
-    const command = call.input.command;
-    if (requiredApprovals(command).length > 0) {
-      const texts = [];
-      for (const file of messageFiles(command)) {
-        try {
-          texts.push(await $.fs.read(file));
-        } catch {}
-      }
-      const refused = refusal(command, texts);
-      if (refused) return deny(refused, command);
-    }
-  }
   const ctx = await context($, call);
   if (!isOutbound(call, ctx)) return next(e);
   if (e.agentId !== undefined) return deny(SUBAGENT_DENY, label(call));
@@ -191,7 +178,7 @@ function remember(what, text) {
 function describe() {
   return [
     "outbound-guard asks before: git push, gh/glab posts and merges, writes to forge, chat and ticket APIs or CLIs,",
-    "and MCP writes, except known edits of your own data (Figma, Claude Docs without comments, Gmail drafts, Quizlet).",
+    "and MCP writes, except known edits of your own data (Figma, Claude Docs, Gmail drafts, Quizlet).",
     `config: ${configSource}`,
     `protected branches: ${config.protectedBranches.join(", ")}`,
     `local MCP servers (never asked): ${config.localMcpServers.join(", ")}`,

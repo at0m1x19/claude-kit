@@ -6,22 +6,17 @@ const WRITE_WORDS = /^(resolve|update|delete|remove|send|post|write|replace|shar
 
 export const DEFAULT_LOCAL_SERVERS = Object.freeze(["claude-in-chrome", "cmux-cua", "computer-use", "Claude_Browser", "remote-devices",
   "easel", "pycharm", "plugin-authoring", "ide"]);
-const MAX_DEPTH = 64;
-
-const noComment = (input) => !someEntry(input, (k, v) => (k === "object" && v === "utterance")
-  || (k === "answering" && v !== null && v !== undefined && v !== ""));
-const always = () => true;
-
-/** Writes on the person's own data that reach nobody else; any other write on these servers asks. */
-const SILENT = {
-  figma: Object.fromEntries(["use_figma", "create_new_file", "create_branch", "create_shader", "update_shader", "create_generative_plugin",
+const SILENT_TOOLS = {
+  figma: ["use_figma", "create_new_file", "create_branch", "create_shader", "update_shader", "create_generative_plugin",
     "update_generative_plugin", "add_code_connect_map", "send_code_connect_mappings", "send_code_to_figma", "upload_assets",
     "generate_diagram", "generate_image", "generate_vector_illustration", "weave_build_workflow", "weave_run_model", "weave_run_tool",
-    "weave_cancel_tool_run", "weave_upload_asset"].map((t) => [t, always])),
-  claude_docs: { create: noComment, batch: noComment, update: noComment, delete: always },
-  gmail: Object.fromEntries(["create_draft", "update_draft", "delete_draft", "create_reply_draft", "create_forward_draft"].map((t) => [t, always])),
-  quizlet: { "generate-flashcards": always },
+    "weave_cancel_tool_run", "weave_upload_asset"],
+  claude_docs: ["create", "batch", "update", "delete"],
+  gmail: ["create_draft", "update_draft", "delete_draft", "create_reply_draft", "create_forward_draft"],
+  quizlet: ["generate-flashcards"],
 };
+/** Writes on the person's own data that reach nobody else; any other write asks. */
+const SILENT = new Set(Object.entries(SILENT_TOOLS).flatMap(([server, tools]) => tools.map((t) => `${server}__${t}`)));
 
 /** { server, name } of an MCP tool name, or null for any other tool. */
 export function mcpParts(tool) {
@@ -38,12 +33,6 @@ function bareServer(name) {
   return name.replace(/^claude_ai_/i, "").toLowerCase();
 }
 
-function someEntry(value, test, depth = 0) {
-  if (!value || typeof value !== "object") return false;
-  if (depth > MAX_DEPTH) return true;
-  return Object.entries(value).some(([k, v]) => test(k.replace(/[_-]/g, "").toLowerCase(), v) || someEntry(v, test, depth + 1));
-}
-
 function silentByConfig(tool, silentTools) {
   const parts = mcpParts(tool);
   return silentTools.some((t) => {
@@ -52,24 +41,19 @@ function silentByConfig(tool, silentTools) {
   });
 }
 
-function own(table, key) {
-  return table && Object.hasOwn(table, key) ? table[key] : undefined;
-}
-
 function words(name) {
   return name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[_\-.\s]+/).filter(Boolean);
 }
 
 /** "allow" for a read, a local server's tool or a known edit of the person's own data; "ask" for any other write. */
-export function mcpVerdict(tool, isReadOnly, localServers = DEFAULT_LOCAL_SERVERS, silentTools = [], input = undefined) {
+export function mcpVerdict(tool, isReadOnly, localServers = DEFAULT_LOCAL_SERVERS, silentTools = []) {
   const parts = mcpParts(tool);
   if (!parts || isLocalServer(tool, localServers) || isReadOnly === true) return "allow";
   const w = words(parts.name);
   if (/^((create|start|end)_session|complete_authentication)$/.test(w.join("_"))) return "allow";
   if (!writes(w)) return "allow";
   if (silentByConfig(tool, silentTools)) return "allow";
-  const rule = own(own(SILENT, bareServer(parts.server)), parts.name);
-  return rule && rule(input) ? "allow" : "ask";
+  return SILENT.has(`${bareServer(parts.server)}__${parts.name}`) ? "allow" : "ask";
 }
 
 function writes(w) {

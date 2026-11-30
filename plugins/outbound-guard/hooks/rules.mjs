@@ -1,4 +1,3 @@
-import { aliasExpanded } from "./publish.mjs";
 import { gitSubcommand, segments } from "./shell.mjs";
 import { DEFAULT_LOCAL_SERVERS } from "./mcp.mjs";
 
@@ -32,11 +31,6 @@ export function isProtectedBranch(branch, cfg) {
   return cfg.protectedBranches.some((g) => globToRegex(g).test(b));
 }
 
-function isCatastrophicRmTarget(target) {
-  const t = target.trim().replace(/\/{2,}/g, "/").replace(/(\/\.)+\/?$/, "").replace(/\/\*?$/, "");
-  return ["", "~", "$HOME", "${HOME}"].includes(t);
-}
-
 const allow = { action: "allow" };
 const ask = (label, reason) => ({ action: "ask", label, reason });
 const deny = (label, reason) => ({ action: "deny", label, reason });
@@ -60,7 +54,7 @@ function shortLetters(rest) {
 }
 
 function gitRule(seg, ctx) {
-  const { sub, rest: raw } = gitSubcommand(aliasExpanded(seg.args));
+  const { sub, rest: raw } = gitSubcommand(seg.args);
   if (sub !== "push") return allow;
   const rest = expandFlags(sub, raw);
   return pushRule(rest, shortLetters(rest), ctx);
@@ -106,29 +100,8 @@ function pushRule(rest, short, ctx) {
     "force-push replaces history on the server; other people's commits there can be lost");
 }
 
-function rmRule(seg) {
-  const flags = seg.args.filter((a) => a.startsWith("-") && a !== "-");
-  const recursive = flags.some((f) => f === "--recursive" || (/^-[^-]/.test(f) && /[rR]/.test(f)));
-  if (!recursive) return allow;
-  const targets = seg.args.filter((a) => !a.startsWith("-") && a !== "");
-  if (targets.length === 0) return allow;
-  const label = `rm ${flags.join(" ")} ${targets.join(" ")}`.trim();
-  return targets.some(isCatastrophicRmTarget) ? deny(label, "deletes the root or home directory") : allow;
-}
-
 function segmentRule(seg, ctx) {
-  const { cmd, args } = seg;
-  if (cmd === "git") return gitRule(seg, ctx);
-  if (cmd === "rm") return rmRule(seg);
-  if (cmd === "find") {
-    const firstExpr = args.findIndex((a) => a.startsWith("-") || a === "(" || a === "!");
-    const roots = firstExpr === -1 ? args : args.slice(0, firstExpr);
-    const filtered = args.some((a) => /^-(i?name|i?path|i?regex|newer|mtime|mmin|size)$/.test(a)) && !args.some((a) => a === "!" || a === "-not" || a === "-o" || a === "-or");
-    if (args.includes("-delete") && roots.some(isCatastrophicRmTarget) && !filtered) {
-      return deny(`find ${roots.join(" ")} -delete`, "deletes from the root or home directory");
-    }
-  }
-  return allow;
+  return seg.cmd === "git" ? gitRule(seg, ctx) : allow;
 }
 
 const RANK = { allow: 0, ask: 1, deny: 2 };

@@ -1,6 +1,6 @@
 import { classify } from "./rules.mjs";
 import { mcpParts, mcpVerdict } from "./mcp.mjs";
-import { approvedBy, outboundActions, outgoingText, requiredApprovals, textProblems } from "./publish.mjs";
+import { approvedBy, outboundActions } from "./publish.mjs";
 import { tokenMatches } from "./tokens.mjs";
 
 const WORDING = { push: "push", post: "publish" };
@@ -8,16 +8,8 @@ const WORDING = { push: "push", post: "publish" };
 const CYRILLIC = /[Ѐ-ӿ]/;
 const ATTRIBUTION = /co-authored-by:|generated with \[?claude|🤖 generated|noreply@anthropic\.com/i;
 
-/** Text checks for what a Bash command sends out or records: a reason to refuse it, or null. */
-export function refusal(command, fileTexts = []) {
-  if (requiredApprovals(command).length === 0) return null;
-  const outgoing = [outgoingText(command), ...fileTexts].join("\n");
-  const problems = textProblems(outgoing, command);
-  return problems.length > 0 ? `outbound-guard blocked this command: ${problems.join("; ")}. Fix the text and run it again.` : null;
-}
-
 function mcp(call, ctx) {
-  return mcpVerdict(call.tool, call.isReadOnly, ctx.config.localMcpServers, ctx.config.silentMcpTools, call.input);
+  return mcpVerdict(call.tool, call.isReadOnly, ctx.config.localMcpServers, ctx.config.silentMcpTools);
 }
 
 /** True when the call sends something out at all, whatever the user approved. */
