@@ -1,5 +1,5 @@
 import { classify } from "./rules.mjs";
-import { mcpParts, mcpVerdict } from "./mcp.mjs";
+import { mcpHint, mcpParts, mcpVerdict } from "./mcp.mjs";
 import { approvedBy, outboundActions, outgoingText, requiredApprovals, textProblems } from "./publish.mjs";
 import { tokenMatches } from "./tokens.mjs";
 
@@ -17,7 +17,7 @@ export function refusal(command, fileTexts = []) {
 }
 
 function mcp(call, ctx) {
-  return mcpVerdict(call.tool, call.isReadOnly, ctx.config.localMcpServers, ctx.config.ownDataMcpServers, call.input);
+  return mcpVerdict(call.tool, call.isReadOnly, ctx.config.localMcpServers, ctx.config.silentMcpTools, call.input);
 }
 
 /** True when the call sends something out at all, whatever the user approved. */
@@ -32,8 +32,7 @@ export function judge(call, ctx) {
   if (call.tool !== "Bash") {
     if (mcp(call, ctx) === "allow") return { needs: [] };
     const { server, name } = mcpParts(call.tool);
-    const hint = /event/i.test(name) ? "; event changes notify attendees unless notificationLevel is NONE" : "";
-    return { needs: [{ key: `mcp:${server}:${name}`, reason: `may reach other people through the ${server.replace(/^claude_ai_/, "")} connector (${name})${hint}` }] };
+    return { needs: [{ key: `mcp:${server}:${name}`, reason: `may reach other people through the ${server.replace(/^claude_ai_/, "")} connector (${name})${mcpHint(call.tool)}` }] };
   }
   const command = String(call.input?.command ?? "");
   const rule = classify(command, ctx);

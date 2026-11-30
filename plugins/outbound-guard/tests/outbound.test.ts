@@ -63,53 +63,53 @@ test("a push warns about credentials and attribution in the unpushed commits", a
   expect(judge(bash("git push"), { config, messages: ["push"], pushed: { messages: "Починил логин", added: "" } }).needs[0].reason).toContain("Cyrillic");
 });
 
-test("MCP: reads, local servers and edits of own data pass; anything that may reach people asks", async () => {
+test("MCP: reads, local servers and listed own-data edits pass; every other write asks", async () => {
   for (const t of ["mcp__claude_ai_Google_Calendar__list_events", "mcp__claude_ai_Figma__get_screenshot", "mcp__claude_ai_Claude_Docs__export",
     "mcp__claude_ai_Gmail__authenticate", "mcp__cmux-cua__click", "mcp__claude-in-chrome__navigate", "mcp__claude_ai_Figma__use_figma",
-    "mcp__claude_ai_Claude_Docs__batch", "mcp__claude_ai_Claude_Docs__update", "mcp__claude_ai_Google_Calendar__create_event",
-    "mcp__claude_ai_Google_Drive__create_file", "mcp__claude_ai_Gmail__create_draft"]) {
+    "mcp__claude_ai_Figma__send_code_to_figma", "mcp__claude_ai_Figma__send_code_connect_mappings", "mcp__claude_ai_Claude_Docs__batch",
+    "mcp__claude_ai_Claude_Docs__update", "mcp__claude_ai_Claude_Docs__delete", "mcp__claude_ai_Google_Calendar__create_event",
+    "mcp__claude_ai_Google_Drive__create_file", "mcp__claude_ai_Gmail__create_draft", "mcp__claude_ai_Gmail__create_reply_draft",
+    "mcp__claude_ai_Quizlet__generate-flashcards"]) {
     expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → allow`);
   }
   for (const t of ["mcp__claude_ai_Google_Calendar__respond_to_event", "mcp__claude_ai_Gmail__send_draft", "mcp__claude_ai_Gmail__send_message",
-    "mcp__claude_ai_Google_Drive__share_file", "mcp__claude_ai_Google_Drive__create_permission", "mcp__claude_ai_Figma__post_comment",
-    "mcp__slack__send_message", "mcp__jira__create_issue", "mcp__new_connector__save_note"]) {
+    "mcp__claude_ai_Gmail__label_messages", "mcp__claude_ai_Google_Drive__share_file", "mcp__claude_ai_Google_Drive__send_file",
+    "mcp__claude_ai_Google_Drive__create_permission", "mcp__claude_ai_Figma__post_comment", "mcp__slack__send_message", "mcp__jira__create_issue",
+    "mcp__new_connector__save_note"]) {
     expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → ask`);
   }
-  const event = "mcp__claude_ai_Google_Calendar__create_event";
-  expect(mcpVerdict(event, undefined, undefined, undefined, { summary: "Focus", attendees: [] })).toBe("allow");
-  expect(mcpVerdict(event, undefined, undefined, undefined, { summary: "Sync", attendees: [{ email: "a@b.c" }] })).toBe("ask");
-  expect(mcpVerdict("mcp__claude_ai_Google_Calendar__update_event", undefined, undefined, undefined, { event: { guests: ["a@b.c"] } })).toBe("ask");
-  expect(mcpVerdict("mcp__claude_ai_Gmail__create_draft", undefined, undefined, undefined, { to: "a@b.c", body: "hi" })).toBe("allow");
   expect(mcpVerdict("mcp__slack__send_message", true)).toBe("allow");
   expect(mcpVerdict("mcp__notes__save_note", undefined, ["notes"])).toBe("allow");
-  expect(mcpVerdict("mcp__notes__save_note", undefined, undefined, ["notes"])).toBe("allow");
-  expect(judge({ tool: event, input: { attendees: ["a@b.c"] } }, { config }).needs[0].reason).toContain("Google_Calendar");
-  expect(judge({ tool: event, input: {} }, { config }).needs.length).toBe(0);
+  expect(mcpVerdict("mcp__notes__save_note", undefined, undefined, ["mcp__notes__save_note"])).toBe("allow");
+  expect(mcpVerdict("mcp__notes__delete_note", undefined, undefined, ["mcp__notes__*"])).toBe("allow");
+  expect(mcpVerdict("mcp__notes__delete_note", undefined, undefined, ["mcp__notes__save_note"])).toBe("ask");
 });
 
-test("MCP own data: invites by any field name, event changes, comments and drafts", async () => {
+test("MCP own data: calendar guests and notifications, Docs comments", async () => {
   const cal = "mcp__claude_ai_Google_Calendar__";
   const v = (t: string, input?: object) => mcpVerdict(t, undefined, undefined, undefined, input);
+  expect(v(`${cal}create_event`, { summary: "Focus", attendees: [], guestPermissions: { guestsCanModify: true }, notificationLevel: "ALL" })).toBe("allow");
+  expect(v(`${cal}create_event`, { summary: "Sync", attendees: [{ email: "a@b.c" }] })).toBe("ask");
   expect(v(`${cal}create_event`, { summary: "Sync", attendeeEmails: ["a@b.c"] })).toBe("ask");
-  expect(v(`${cal}update_event`, { eventId: "1", addedAttendeeEmails: ["a@b.c"] })).toBe("ask");
-  expect(v(`${cal}update_event`, { eventId: "1", addedAttendees: [{ email: "a@b.c" }], notificationLevel: "NONE" })).toBe("ask");
-  expect(v(`${cal}create_event`, { summary: "Focus", attendees: [], guestPermissions: { guestsCanModify: true } })).toBe("allow");
+  expect(v(`${cal}update_event`, { eventId: "1", addedAttendeeEmails: ["a@b.c"], notificationLevel: "NONE" })).toBe("ask");
   expect(v(`${cal}update_event`, { eventId: "1", startTime: "2026-12-01T10:00:00" })).toBe("ask");
-  expect(v(`${cal}delete_event`, { eventId: "1", notificationLevel: "ALL" })).toBe("ask");
   expect(v(`${cal}update_event`, { eventId: "1", summary: "x", notificationLevel: "NONE" })).toBe("allow");
+  expect(v(`${cal}delete_event`, { eventId: "1" })).toBe("ask");
   expect(v(`${cal}delete_event`, { eventId: "1", notificationLevel: "NONE" })).toBe("allow");
-  expect(v("mcp__claude_ai_Google_Drive__create_invites")).toBe("ask");
-  expect(v("mcp__claude_ai_Gmail__send_messages")).toBe("ask");
-  expect(v("mcp__claude_ai_Figma__send_code_to_figma", { fileKey: "k" })).toBe("allow");
-  expect(v("mcp__claude_ai_Figma__send_code_connect_mappings")).toBe("allow");
-  expect(v("mcp__claude_ai_Claude_Docs__create", { object: "utterance", text: "hi" })).toBe("ask");
-  expect(v("mcp__claude_ai_Claude_Docs__batch", { batch: [{ object: "utterance" }] })).toBe("ask");
+  expect(v("mcp__claude_ai_Claude_Docs__create", { object: "utterance", payload: "hi" })).toBe("ask");
+  expect(v("mcp__claude_ai_Claude_Docs__batch", { batch: [{ op: "create", object: "utterance" }] })).toBe("ask");
   expect(v("mcp__claude_ai_Claude_Docs__update", { answering: "r1", payload: "x" })).toBe("ask");
-  expect(v("mcp__claude_ai_Claude_Docs__create", { object: "project" })).toBe("allow");
-  expect(v("mcp__claude_ai_Gmail__create_reply_draft", { to: "a@b.c" })).toBe("allow");
-  expect(v("mcp__claude_ai_Gmail__send_draft")).toBe("ask");
-  expect(v(`${cal}create_event`, { a: { b: { c: { d: { e: { attendees: ["x"] } } } } } })).toBe("ask");
+  expect(v("mcp__claude_ai_Claude_Docs__create", { object: "node", payload: {} })).toBe("allow");
+  expect(v("mcp__claude_ai_Claude_Docs__delete", { ref: { object: "utterance", id: "u1" } })).toBe("allow");
   expect(judge({ tool: `${cal}delete_event`, input: { eventId: "1" } }, { config }).needs[0].reason).toContain("notificationLevel is NONE");
+  expect(judge({ tool: `${cal}respond_to_event`, input: {} }, { config }).needs[0].reason).not.toContain("notificationLevel");
+  expect(judge({ tool: "mcp__slack__prevent_event_update", input: {} }, { config }).needs[0].reason).not.toContain("notificationLevel");
+});
+
+test("MCP: read-led names with plural nouns stay reads", async () => {
+  for (const t of ["mcp__github__list_changes", "mcp__linear__list_project_updates", "mcp__jira__get_recent_changes", "mcp__slack__get_shares"]) {
+    expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → allow`);
+  }
 });
 
 test("an approval in words covers only that action: push or a PR/issue post, nothing else", async () => {

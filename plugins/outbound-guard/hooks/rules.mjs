@@ -1,12 +1,12 @@
 import { gitSubcommand, segments } from "./shell.mjs";
-import { DEFAULT_LOCAL_SERVERS, DEFAULT_OWN_DATA_SERVERS } from "./mcp.mjs";
+import { DEFAULT_LOCAL_SERVERS } from "./mcp.mjs";
 
 export { parseSegment, segments, splitCommand, stripHeredocs, tokenize } from "./shell.mjs";
 
 export const DEFAULT_CONFIG = Object.freeze({
   protectedBranches: ["main", "master", "develop", "release/*"],
   localMcpServers: [...DEFAULT_LOCAL_SERVERS],
-  ownDataMcpServers: [...DEFAULT_OWN_DATA_SERVERS],
+  silentMcpTools: [],
 });
 
 export function normalizeConfig(raw) {
@@ -19,7 +19,6 @@ export function normalizeConfig(raw) {
     }
   }
   cfg.localMcpServers = [...new Set([...DEFAULT_LOCAL_SERVERS, ...cfg.localMcpServers])];
-  cfg.ownDataMcpServers = [...new Set([...DEFAULT_OWN_DATA_SERVERS, ...cfg.ownDataMcpServers])];
   return cfg;
 }
 

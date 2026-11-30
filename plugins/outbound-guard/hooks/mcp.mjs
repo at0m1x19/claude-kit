@@ -6,17 +6,35 @@ const WRITE_WORDS = /^(resolve|update|delete|remove|send|post|write|replace|shar
 
 export const DEFAULT_LOCAL_SERVERS = Object.freeze(["claude-in-chrome", "cmux-cua", "computer-use", "Claude_Browser", "remote-devices",
   "easel", "pycharm", "plugin-authoring", "ide"]);
-export const DEFAULT_OWN_DATA_SERVERS = Object.freeze(["Figma", "Claude_Docs", "Google_Drive", "Google_Calendar", "Gmail", "Quizlet"]);
-
-const SENDS = /^(send|reply|forward|share|unshare|invite|publish|post|comment|notify|message|respond|rsvp|submit|email|mail|announce|broadcast|mention|permission|collaborator)$/;
-const NOT_PEOPLE = /^(code|data|files?|assets?|mappings?)$/;
-const DRAFT_OK = /^(reply|forward|respond|message|email|mail|comment)$/;
-const RECIPIENT_KEYS = /^(to|cc|bcc|emails?|emailaddress(es)?|sharewith|sharedwith)$|(attendee|participant|guest|invitee|recipient|collaborator)s?(emails?)?$/;
-const NOTIFY_KEYS = /^(notificationlevel|sendupdates|sendnotifications?|notify(attendees|guests)?)$/;
+const RECIPIENT_KEYS = /^(to|cc|bcc|emails?|emailaddress(es)?)$|(attendee|participant|guest|invitee|recipient)s?(emails?)?$/;
+const NOTIFY_KEYS = /^(notificationlevel|sendupdates|sendnotifications?)$/;
 const QUIET = /^(none|no|false)$/i;
-const EVENT_CHANGE = /^(update|delete|remove|move|cancel|patch|reschedule|edit|modify|change)$/;
-const COMMENT_OBJECTS = /^(utterance|comments?|repl(y|ies)|thread)$/i;
 const MAX_DEPTH = 8;
+
+const noRecipients = (input) => !someEntry(input, (k, v) => RECIPIENT_KEYS.test(k) && filled(v));
+const quiet = (input) => someEntry(input, (k, v) => NOTIFY_KEYS.test(k) && (v === false || QUIET.test(String(v))));
+const noComment = (input) => !someEntry(input, (k, v) => (k === "object" && v === "utterance") || (k === "answering" && filled(v)));
+const always = () => true;
+
+/** Writes on the person's own data that reach nobody else; any other write on these servers asks. */
+const SILENT = {
+  figma: Object.fromEntries(["use_figma", "create_new_file", "create_branch", "create_shader", "update_shader", "create_generative_plugin",
+    "update_generative_plugin", "add_code_connect_map", "send_code_connect_mappings", "send_code_to_figma", "upload_assets",
+    "generate_diagram", "generate_image", "generate_vector_illustration", "weave_build_workflow", "weave_run_model", "weave_run_tool",
+    "weave_cancel_tool_run", "weave_upload_asset"].map((t) => [t, always])),
+  claude_docs: { create: noComment, batch: noComment, update: noComment, delete: always },
+  google_calendar: {
+    create_event: noRecipients,
+    update_event: (input) => noRecipients(input) && quiet(input),
+    delete_event: quiet,
+  },
+  gmail: Object.fromEntries(["create_draft", "update_draft", "delete_draft", "create_reply_draft", "create_forward_draft"].map((t) => [t, always])),
+  google_drive: Object.fromEntries(["create_file", "update_file", "copy_file", "move_file", "rename_file", "delete_file", "trash_file",
+    "create_folder", "upload_file"].map((t) => [t, always])),
+  quizlet: { "generate-flashcards": always },
+};
+
+const NOTIFYING_EVENT = new Set(["update_event", "delete_event"]);
 
 /** { server, name } of an MCP tool name, or null for any other tool. */
 export function mcpParts(tool) {
@@ -44,42 +62,35 @@ function someEntry(value, test, depth = 0) {
   return Object.entries(value).some(([k, v]) => test(k.replace(/[_-]/g, "").toLowerCase(), v) || someEntry(v, test, depth + 1));
 }
 
-function hasRecipients(input) {
-  return someEntry(input, (k, v) => RECIPIENT_KEYS.test(k) && filled(v));
+function silentByConfig(tool, silentTools) {
+  return silentTools.some((t) => (t.endsWith("*") ? tool.startsWith(t.slice(0, -1)) : tool === t));
 }
 
-function addsComment(input) {
-  return someEntry(input, (k, v) => (/^(object|kind|type)$/.test(k) && COMMENT_OBJECTS.test(String(v))) || (k === "answering" && filled(v)));
-}
-
-function quiet(input) {
-  return someEntry(input, (k, v) => NOTIFY_KEYS.test(k) && (v === false || QUIET.test(String(v))));
-}
-
-function sends(w, is) {
-  const draft = w.some((x) => /^drafts?$/.test(x));
-  return w.some((x, i) => is(SENDS)(x) && !(x === "send" && NOT_PEOPLE.test(w[i + 1] ?? "")) && !(draft && is(DRAFT_OK)(x)));
+/** A line for the permission question when a calendar change would email the attendees. */
+export function mcpHint(tool) {
+  const parts = mcpParts(tool);
+  return parts && bareServer(parts.server) === "google_calendar" && NOTIFYING_EVENT.has(parts.name)
+    ? "; the connector emails every attendee unless notificationLevel is NONE" : "";
 }
 
 function words(name) {
   return name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[_\-.\s]+/).filter(Boolean);
 }
 
-/** "allow" for a read, a local server's tool or an edit of the person's own data; "ask" when it may reach other people. */
-export function mcpVerdict(tool, isReadOnly, localServers = DEFAULT_LOCAL_SERVERS, ownDataServers = DEFAULT_OWN_DATA_SERVERS, input = undefined) {
+/** "allow" for a read, a local server's tool or a known edit of the person's own data; "ask" for any other write. */
+export function mcpVerdict(tool, isReadOnly, localServers = DEFAULT_LOCAL_SERVERS, silentTools = [], input = undefined) {
   const parts = mcpParts(tool);
   if (!parts || isLocalServer(tool, localServers) || isReadOnly === true) return "allow";
   const w = words(parts.name);
   if (/^((create|start|end)_session|complete_authentication)$/.test(w.join("_"))) return "allow";
-  const is = (re) => (x) => re.test(x) || re.test(x.replace(/s$/, "")) || re.test(x.replace(/es$/, ""));
-  if (!writes(w, is)) return "allow";
-  if (!ownDataServers.some((s) => bareServer(s) === bareServer(parts.server))) return "ask";
-  if (sends(w, is) || addsComment(input)) return "ask";
-  if (w.some((x) => /^(events?|meetings?)$/.test(x)) && w.some(is(EVENT_CHANGE)) && !quiet(input)) return "ask";
-  return !w.some((x) => /^drafts?$/.test(x)) && hasRecipients(input) ? "ask" : "allow";
+  if (!writes(w)) return "allow";
+  if (silentByConfig(tool, silentTools)) return "allow";
+  const rule = SILENT[bareServer(parts.server)]?.[parts.name];
+  return rule && rule(input) ? "allow" : "ask";
 }
 
-function writes(w, is) {
+function writes(w) {
+  const is = (re) => (x) => re.test(x) || re.test(x.replace(/e?s$/, ""));
   if (w.some((x) => /^(to|and|or)$/.test(x)) || /^(in|out|up|off)$/.test(w[1] ?? "")) return true;
   const verb = w.findIndex((x) => READ_WORDS.has(x));
   if (verb !== -1 && verb < 3 && !w.slice(0, verb).some(is(WRITE_WORDS)) && !w.slice(verb + 1).some(is(STRONG_WRITES))) return false;

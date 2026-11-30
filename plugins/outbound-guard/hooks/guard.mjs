@@ -191,11 +191,11 @@ function remember(what, text) {
 function describe() {
   return [
     "outbound-guard asks before: git push, gh/glab posts and merges, writes to forge, chat and ticket APIs or CLIs,",
-    "and MCP calls that may reach other people (own-data connectors edit silently).",
+    "and MCP writes, except known edits of your own data (Figma, Claude Docs, Calendar without guests, drafts).",
     `config: ${configSource}`,
     `protected branches: ${config.protectedBranches.join(", ")}`,
     `local MCP servers (never asked): ${config.localMcpServers.join(", ")}`,
-    `own-data MCP servers (ask only to send, share or invite): ${config.ownDataMcpServers.join(", ")}`,
+    `silent MCP tools from config: ${config.silentMcpTools.length > 0 ? config.silentMcpTools.join(", ") : "none"}`,
     `approved this turn: ${approved.size > 0 ? [...approved].join(", ") : "nothing"}`,
     log.length > 0 ? `recent:\n${log.join("\n")}` : "no decisions yet in this session",
   ].join("\n");
