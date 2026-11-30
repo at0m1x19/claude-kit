@@ -8,7 +8,7 @@
     {
       "name": "outbound-guard",
       "source": "./plugins/outbound-guard",
-      "description": "Asks before anything leaves the machine: git push, PR/issue/chat/ticket posts, package publishes, prod cloud changes and MCP writes; subagents may not do these."
+      "description": "Asks before anything leaves the machine and reaches people: git push, PR/issue/chat/ticket posts and MCP calls that send, share or invite; subagents may not do these."
     },
     {
       "name": "reply-quote",

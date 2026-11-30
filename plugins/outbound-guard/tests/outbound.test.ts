@@ -1,9 +1,9 @@
 import { expect, test } from "claude-code/testing";
-import { normalizeConfig } from "../hooks/cloud.mjs";
+import { normalizeConfig } from "../hooks/rules.mjs";
 import { mcpVerdict } from "../hooks/mcp.mjs";
 import { isOutbound, judge, refusal } from "../hooks/outbound.mjs";
 
-const config = normalizeConfig({ prodHosts: ["app.example.com"] });
+const config = normalizeConfig({});
 const bash = (command: string) => ({ tool: "Bash", input: { command } });
 const needs = (command: string, messages: string[] = []) => {
   const v = judge(bash(command), { config, messages, currentBranch: "feature/x" });
@@ -21,15 +21,22 @@ test("local work never asks", async () => {
 
 test("anything that leaves the machine asks unless the user asked for it", async () => {
   for (const c of ["git push origin feature/x", "git -C repo push", "bash -c 'git push'", "gh pr create -t x -b y", "gh issue comment 3 -b hi",
-    "glab mr create -t x", "npm publish", "docker push org/img:1", "orca linear comment ABC-1 --body ok",
-    "curl -X POST https://hooks.slack.com/services/x -d @msg.json", "aws s3 rm s3://b/k --profile acme-prod", "terraform apply",
-    "kubectl delete pod x --context eks-prod", "./deploy.sh prod", "curl -X POST https://app.example.com/api/x"]) {
+    "glab mr create -t x", "orca linear comment ABC-1 --body ok", "curl -X POST https://hooks.slack.com/services/x -d @msg.json"]) {
     expect(`${c} → ${needs(c)}`).toBe(`${c} → ask`);
   }
   expect(needs("git push origin feature/x", ["запушь"])).toBe("allow");
   expect(needs("gh pr create -t x -b y", ["create a PR"])).toBe("allow");
   expect(needs("git push origin feature/x", ["не пушь пока"])).toBe("ask");
-  expect(needs("terraform apply", ["push"])).toBe("ask");
+  expect(needs("gh issue create -t x", ["push"])).toBe("ask");
+});
+
+test("deploys, package publishes and prod cloud changes are not guarded", async () => {
+  for (const c of ["npm publish", "docker push org/img:1", "aws s3 rm s3://b/k --profile acme-prod", "terraform apply",
+    "kubectl delete pod x --context eks-prod", "./deploy.sh prod", "fly deploy", "vercel", "mvn deploy", "python -m twine upload dist/*",
+    "psql -h prod-db -c 'drop table x'", "curl -X POST https://app.prod.example.com/api/x"]) {
+    expect(`${c} → ${needs(c)}`).toBe(`${c} → allow`);
+    expect(`${c} → ${isOutbound(bash(c), { config })}`).toBe(`${c} → false`);
+  }
 });
 
 test("hard blocks: force-push to protected branches, mirror, root or home deletes", async () => {
@@ -56,24 +63,33 @@ test("a push warns about credentials and attribution in the unpushed commits", a
   expect(judge(bash("git push"), { config, messages: ["push"], pushed: { messages: "Починил логин", added: "" } }).needs[0].reason).toContain("Cyrillic");
 });
 
-test("MCP: reads and local servers pass, writes ask", async () => {
+test("MCP: reads, local servers and edits of own data pass; anything that may reach people asks", async () => {
   for (const t of ["mcp__claude_ai_Google_Calendar__list_events", "mcp__claude_ai_Figma__get_screenshot", "mcp__claude_ai_Claude_Docs__export",
-    "mcp__claude_ai_Gmail__authenticate", "mcp__cmux-cua__click", "mcp__claude-in-chrome__navigate"]) {
+    "mcp__claude_ai_Gmail__authenticate", "mcp__cmux-cua__click", "mcp__claude-in-chrome__navigate", "mcp__claude_ai_Figma__use_figma",
+    "mcp__claude_ai_Claude_Docs__batch", "mcp__claude_ai_Claude_Docs__update", "mcp__claude_ai_Google_Calendar__create_event",
+    "mcp__claude_ai_Google_Drive__create_file", "mcp__claude_ai_Gmail__create_draft"]) {
     expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → allow`);
   }
-  for (const t of ["mcp__claude_ai_Google_Calendar__create_event", "mcp__claude_ai_Google_Calendar__respond_to_event", "mcp__slack__send_message",
-    "mcp__claude_ai_Figma__use_figma", "mcp__claude_ai_Claude_Docs__batch", "mcp__jira__create_issue"]) {
+  for (const t of ["mcp__claude_ai_Google_Calendar__respond_to_event", "mcp__claude_ai_Gmail__send_draft", "mcp__claude_ai_Gmail__send_message",
+    "mcp__claude_ai_Google_Drive__share_file", "mcp__claude_ai_Google_Drive__create_permission", "mcp__claude_ai_Figma__post_comment",
+    "mcp__slack__send_message", "mcp__jira__create_issue", "mcp__new_connector__save_note"]) {
     expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → ask`);
   }
+  const event = "mcp__claude_ai_Google_Calendar__create_event";
+  expect(mcpVerdict(event, undefined, undefined, undefined, { summary: "Focus", attendees: [] })).toBe("allow");
+  expect(mcpVerdict(event, undefined, undefined, undefined, { summary: "Sync", attendees: [{ email: "a@b.c" }] })).toBe("ask");
+  expect(mcpVerdict("mcp__claude_ai_Google_Calendar__update_event", undefined, undefined, undefined, { event: { guests: ["a@b.c"] } })).toBe("ask");
+  expect(mcpVerdict("mcp__claude_ai_Gmail__create_draft", undefined, undefined, undefined, { to: "a@b.c", body: "hi" })).toBe("allow");
   expect(mcpVerdict("mcp__slack__send_message", true)).toBe("allow");
   expect(mcpVerdict("mcp__notes__save_note", undefined, ["notes"])).toBe("allow");
-  expect(judge({ tool: "mcp__claude_ai_Google_Calendar__create_event", input: {} }, { config }).needs[0].reason).toContain("Google_Calendar");
+  expect(mcpVerdict("mcp__notes__save_note", undefined, undefined, ["notes"])).toBe("allow");
+  expect(judge({ tool: event, input: { attendees: ["a@b.c"] } }, { config }).needs[0].reason).toContain("Google_Calendar");
+  expect(judge({ tool: event, input: {} }, { config }).needs.length).toBe(0);
 });
 
 test("an approval in words covers only that action: push or a PR/issue post, nothing else", async () => {
-  for (const c of ["npm publish", "gh repo delete o/r --yes", "gh secret set X", "gh pr merge 1 --admin", "gh release create v1",
-    "curl -X POST https://hooks.slack.com/services/x -d {}", "glab mr merge 3", "pnpm -r publish", "npm --workspace x publish",
-    "python -m twine upload dist/*", "npx changeset publish", "mvn deploy", "docker buildx build --push -t x .", "git send-email a.patch",
+  for (const c of ["gh repo delete o/r --yes", "gh secret set X", "gh pr merge 1 --admin", "gh release create v1",
+    "curl -X POST https://hooks.slack.com/services/x -d {}", "glab mr merge 3", "git send-email a.patch",
     "gh repo deploy-key add k.pub", "glab ci run", "curl $SLACK_WEBHOOK -d '{}'", "curl -X POST https://acme.webhook.office.com/x -d {}"]) {
     expect(`${c} → ${needs(c, ["create a PR and push"])}`).toBe(`${c} → ask`);
   }
@@ -96,19 +112,14 @@ test("MCP names: camelCase and prefixed reads pass, compound writes ask, each to
   for (const t of ["mcp__x__find_and_replace", "mcp__x__get_or_create_channel", "mcp__x__export_to_drive", "mcp__x__suggest_edits", "mcp__x__check_in"]) {
     expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → ask`);
   }
-  const draft = judge({ tool: "mcp__gmail__create_draft", input: {} }, { config }).needs[0].key;
-  const send = judge({ tool: "mcp__gmail__send_draft", input: {} }, { config }).needs[0].key;
+  const draft = judge({ tool: "mcp__mail__create_draft", input: {} }, { config }).needs[0].key;
+  const send = judge({ tool: "mcp__mail__send_draft", input: {} }, { config }).needs[0].key;
   expect(draft).not.toBe(send);
 });
 
-test("deploys, wrapper publishes and edits beyond create/comment always ask", async () => {
-  for (const c of ["./mvnw deploy", "docker build -t x . --push", "npm unpublish x@1", "uvx twine upload dist/*", "docker-compose push",
-    "fly deploy", "firebase deploy", "wrangler deploy", "gcloud run deploy svc", "az webapp deploy --name app", "vercel", "netlify deploy --prod",
-    "gh pr review 5 --approve", "gh pr edit 3 --base main", "gh issue create -R other/repo -t x"]) {
+test("forge edits beyond create/comment always ask", async () => {
+  for (const c of ["gh pr review 5 --approve", "gh pr edit 3 --base main", "gh issue create -R other/repo -t x"]) {
     expect(`${c} → ${needs(c, ["create a PR and push"])}`).toBe(`${c} → ask`);
-  }
-  for (const c of ["./mvnw test", "docker build -t x .", "npm dist-tag ls x", "wrangler dev", "vercel dev", "gcloud run services list"]) {
-    expect(`${c} → ${needs(c)}`).toBe(`${c} → allow`);
   }
   const a = judge(bash(`gh api graphql -f query="mutation { resolveReviewThread(input:{}) { x } }"`), { config }).needs[0].key;
   const b = judge(bash(`gh api graphql -f query="mutation { mergePullRequest(input:{}) { x } }"`), { config }).needs[0].key;
