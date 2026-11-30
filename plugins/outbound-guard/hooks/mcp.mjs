@@ -8,14 +8,12 @@ export const DEFAULT_LOCAL_SERVERS = Object.freeze(["claude-in-chrome", "cmux-cu
   "easel", "pycharm", "plugin-authoring", "ide"]);
 const RECIPIENT_KEYS = /^(to|cc|bcc|emails?|emailaddress(es)?)$|(attendee|participant|guest|invitee|recipient)s?(emails?)?$/;
 const MAX_DEPTH = 64;
-const INLINE_MENTION = /<mention\b[^>]*?\buser=(?:"([^"]*)"|'([^']*)'|([^\s/>]+))/gi;
 
 const noRecipients = (input) => !someEntry(input, (k, v) => RECIPIENT_KEYS.test(k) && filled(v));
 const quiet = (input) => input?.notificationLevel === "NONE";
-const mentionsSomeone = (v) => (typeof v === "string" ? [...v.matchAll(INLINE_MENTION)].some((m) => (m[1] ?? m[2] ?? m[3]) !== "me")
-  : v !== null && typeof v === "object" && v.type === "mention" && v.user !== "me");
-const noComment = (input) => !someEntry(input, (k, v) => (k === "object" && v === "utterance") || (k === "answering" && filled(v))
-  || mentionsSomeone(v));
+const ownCalendar = (input) => input?.calendarId === undefined || input.calendarId === "primary";
+const noComment = (input) => !someEntry(input, (k, v) => (k === "object" && v === "utterance")
+  || (k === "answering" && v !== null && v !== undefined && v !== ""));
 const always = () => true;
 
 /** Writes on the person's own data that reach nobody else; any other write on these servers asks. */
@@ -26,9 +24,9 @@ const SILENT = {
     "weave_cancel_tool_run", "weave_upload_asset"].map((t) => [t, always])),
   claude_docs: { create: noComment, batch: noComment, update: noComment, delete: always },
   google_calendar: {
-    create_event: noRecipients,
-    update_event: (input) => noRecipients(input) && quiet(input),
-    delete_event: quiet,
+    create_event: (input) => ownCalendar(input) && noRecipients(input),
+    update_event: (input) => ownCalendar(input) && noRecipients(input) && quiet(input),
+    delete_event: (input) => ownCalendar(input) && quiet(input),
   },
   gmail: Object.fromEntries(["create_draft", "update_draft", "delete_draft", "create_reply_draft", "create_forward_draft"].map((t) => [t, always])),
   quizlet: { "generate-flashcards": always },
@@ -75,11 +73,22 @@ function own(table, key) {
   return table && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
+function notifyingEvent(tool) {
+  const parts = mcpParts(tool);
+  return parts !== null && bareServer(parts.server) === "google_calendar" && NOTIFYING_EVENT.has(parts.name);
+}
+
 /** A line for the permission question when a calendar change would email the attendees. */
 export function mcpHint(tool) {
-  const parts = mcpParts(tool);
-  return parts && bareServer(parts.server) === "google_calendar" && NOTIFYING_EVENT.has(parts.name)
-    ? "; the connector emails every attendee unless notificationLevel is NONE" : "";
+  return notifyingEvent(tool) ? "; the connector emails the attendees unless notificationLevel is NONE" : "";
+}
+
+/** Why a calendar change is refused before anyone is asked: it leaves notificationLevel to the connector's default, ALL. */
+export function mcpRefusal(tool, input) {
+  if (!notifyingEvent(tool) || (input !== null && typeof input === "object" && input.notificationLevel !== undefined)) return null;
+  return "outbound-guard refused this calendar change: notificationLevel is not set, and the connector then emails every attendee. "
+    + "Call it again with notificationLevel set: \"NONE\" when the event has no other attendees or they should not be told "
+    + "(runs without a question), \"ALL\" or \"EXTERNAL_ONLY\" to notify them (asks the user first).";
 }
 
 function words(name) {
