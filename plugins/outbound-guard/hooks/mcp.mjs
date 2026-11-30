@@ -7,12 +7,15 @@ const WRITE_WORDS = /^(resolve|update|delete|remove|send|post|write|replace|shar
 export const DEFAULT_LOCAL_SERVERS = Object.freeze(["claude-in-chrome", "cmux-cua", "computer-use", "Claude_Browser", "remote-devices",
   "easel", "pycharm", "plugin-authoring", "ide"]);
 const RECIPIENT_KEYS = /^(to|cc|bcc|emails?|emailaddress(es)?)$|(attendee|participant|guest|invitee|recipient)s?(emails?)?$/;
-const MAX_DEPTH = 8;
+const MAX_DEPTH = 64;
+const INLINE_MENTION = /<mention\b[^>]*?\buser=(?:"([^"]*)"|'([^']*)'|([^\s/>]+))/gi;
 
 const noRecipients = (input) => !someEntry(input, (k, v) => RECIPIENT_KEYS.test(k) && filled(v));
 const quiet = (input) => input?.notificationLevel === "NONE";
-const noComment = (input) => !someEntry(input, (k, v) => (k === "object" && v === "utterance") || (k === "type" && v === "mention")
-  || (k === "answering" && filled(v)));
+const mentionsSomeone = (v) => (typeof v === "string" ? [...v.matchAll(INLINE_MENTION)].some((m) => (m[1] ?? m[2] ?? m[3]) !== "me")
+  : v !== null && typeof v === "object" && v.type === "mention" && v.user !== "me");
+const noComment = (input) => !someEntry(input, (k, v) => (k === "object" && v === "utterance") || (k === "answering" && filled(v))
+  || mentionsSomeone(v));
 const always = () => true;
 
 /** Writes on the person's own data that reach nobody else; any other write on these servers asks. */

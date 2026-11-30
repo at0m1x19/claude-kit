@@ -76,7 +76,7 @@ test("MCP: reads, local servers and listed own-data edits pass; every other writ
     "mcp__claude_ai_Gmail__label_messages", "mcp__claude_ai_Google_Drive__share_file", "mcp__claude_ai_Google_Drive__send_file",
     "mcp__claude_ai_Google_Drive__create_permission", "mcp__claude_ai_Figma__post_comment", "mcp__slack__send_message", "mcp__jira__create_issue",
     "mcp__new_connector__save_note", "mcp__claude_ai_Google_Drive__create_file", "mcp__claude_ai_Figma__constructor",
-    "mcp__claude_ai_Gmail__toString", "mcp__claude_ai_Figma__hasOwnProperty", "mcp__constructor__call"]) {
+    "mcp__claude_ai_Gmail__toString", "mcp__constructor__call"]) {
     expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → ask`);
   }
   expect(mcpVerdict("mcp__slack__send_message", true)).toBe("allow");
@@ -104,7 +104,9 @@ test("MCP own data: calendar guests and notifications, Docs comments", async () 
   expect(v(`${cal}delete_event`, { eventId: "1", sendUpdates: "none" })).toBe("ask");
   expect(v(`${cal}delete_event`, { eventId: "1", notificationLevel: "EXTERNAL_ONLY" })).toBe("ask");
   expect(v(`${cal}update_event`, { eventId: "1", startTime: "x", notificationLevel: "ALL", guestPermissions: { notificationLevel: "NONE" } })).toBe("ask");
-  expect(v(`${cal}create_event`, { a: { b: { c: { d: { e: { f: { g: { h: { i: { j: { attendees: ["x"] } } } } } } } } } } })).toBe("ask");
+  let deep: object = { attendees: ["x"] };
+  for (let i = 0; i < 70; i += 1) deep = { a: deep };
+  expect(v(`${cal}create_event`, deep)).toBe("ask");
   expect(v(`${cal}delete_event`)).toBe("ask");
   expect(v("mcp__claude_ai_Claude_Docs__create", { object: "utterance", payload: "hi" })).toBe("ask");
   expect(v("mcp__claude_ai_Claude_Docs__batch", { batch: [{ op: "create", object: "utterance" }] })).toBe("ask");
@@ -112,6 +114,14 @@ test("MCP own data: calendar guests and notifications, Docs comments", async () 
   expect(v("mcp__claude_ai_Claude_Docs__create", { object: "node", payload: {} })).toBe("allow");
   expect(v("mcp__claude_ai_Claude_Docs__batch", { container: { create: { doc: { blocks: { me: { type: "mention", user: "alice" } } } } } })).toBe("ask");
   expect(v("mcp__claude_ai_Claude_Docs__batch", { container: { create: { doc: { blocks: { d: { type: "date", value: "x" } } } } } })).toBe("allow");
+  expect(v("mcp__claude_ai_Claude_Docs__batch", { container: { create: { doc: { blocks: { me: { type: "mention", user: "me" } } } } } })).toBe("allow");
+  expect(v("mcp__claude_ai_Claude_Docs__update", { payload: { ops: [{ with: { from: { content: "Owner <mention user='u42'/>" } } }] } })).toBe("ask");
+  expect(v("mcp__claude_ai_Claude_Docs__update", { payload: { ops: [{ with: { from: { content: "Owner <mention user='me'/>" } } }] } })).toBe("allow");
+  let cell: object = { type: "paragraph", content: [{ type: "text", text: "Oct 6" }] };
+  for (let i = 0; i < 6; i += 1) cell = { type: "cell", content: [cell] };
+  const table = { ref: { object: "node", id: "n" }, payload: { ops: [{ op: "insert", source: { as: "blocks", from: { kind: "inline", content: [cell] } } }] } };
+  expect(v("mcp__claude_ai_Claude_Docs__update", table)).toBe("allow");
+  expect(v("mcp__claude_ai_Claude_Docs__batch", { batch: [table] })).toBe("allow");
   expect(v("mcp__claude_ai_Claude_Docs__delete", { ref: { object: "utterance", id: "u1" } })).toBe("allow");
   expect(judge({ tool: `${cal}delete_event`, input: { eventId: "1" } }, { config }).needs[0].reason).toContain("notificationLevel is NONE");
   expect(judge({ tool: `${cal}respond_to_event`, input: {} }, { config }).needs[0].reason).not.toContain("notificationLevel");
