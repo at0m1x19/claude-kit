@@ -124,3 +124,16 @@ test("'No' to the same question approves nothing", async ($, on) => {
   await $.tool.call({ tool: "AskUserQuestion", questions: [{ question: "Should I push to origin?", header: "Push", options: [{ label: "Yes" }, { label: "No" }], multiSelect: false }] });
   expect((await checkBash($, "git push origin feature/x")).decision).toBe("ask");
 });
+
+test("allowing an asked call once allows the same action for the rest of the turn", async ($, on) => {
+  setup(on);
+  on("tool.run", () => ({ result: "ran" }));
+  await say($, "fix the docs");
+  const first = await $.tool.check({ tool: "Bash", input: { command: "git push origin feature/x" }, tool_use_id: "t1" });
+  expect(first.decision).toBe("ask");
+  await $.tool.run({ tool: "Bash", input: { command: "git push origin feature/x" }, tool_use_id: "t1" });
+  expect((await checkBash($, "git push origin feature/y")).decision).toBe("allow");
+  expect((await checkBash($, "gh pr create -t x -b y")).decision).toBe("ask");
+  await say($, "next task");
+  expect((await checkBash($, "git push origin feature/y")).decision).toBe("ask");
+});

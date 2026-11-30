@@ -23,24 +23,33 @@ const GH_PUBLISH = {
 };
 const GH_NESTED = { repo: { "deploy-key": new Set(["add", "delete"]) }, issue: { develop: true } };
 const OUTBOUND_HOSTS = /(hooks\.slack\.com|slack\.com\/api|discord(app)?\.com\/api|api\.telegram\.org|graph\.microsoft\.com|webhook\.office\.com|chat\.googleapis\.com|gmail\.googleapis\.com|\.atlassian\.net|api\.linear\.app|api\.notion\.com|api\.bitbucket\.org|dev\.azure\.com|\.visualstudio\.com|\.zendesk\.com\/api|api\.trello\.com|app\.asana\.com\/api|api\.clickup\.com|sentry\.io\/api|api\.sendgrid\.com|api\.mailgun\.net|api\.twilio\.com|api\.pagerduty\.com|api\.opsgenie\.com)/i;
-const WEBHOOK_VAR = /^\$\{?\w*(WEBHOOK|HOOK_URL|SLACK|TEAMS|DISCORD)\w*\}?/i;
+const WEBHOOK_VAR = /^\$\{?\w*(WEBHOOK|HOOK_URL|SLACK|TEAMS|DISCORD|TELEGRAM|JIRA|ATLASSIAN|CONFLUENCE|LINEAR|NOTION|GITHUB|GITLAB)\w*\}?/i;
+const TRACKER_PATH = /\/rest\/(api|agile)\/(\d+|latest)\//i;
+const RPC_SEND = /(^|\.)(send|post|update|delete|upload|add|invite|publish|create|share|reply|remove|archive)([A-Z_]\w*)?$/;
 const TICKET_CLIS = new Set(["jira", "acli", "linear"]);
 const TICKET_WRITE = /^(create|new|add|comment|update|edit|set|transition|move|assign|unassign|delete|remove|close|reopen|link|attach|upload|post|send|log|archive)$/i;
 const FORGE_API = /(api\.github\.com|github\.com\/api|gitlab\.[^/\s]*\/api|\/\/[^/\s]*(github|gitlab|ghe|git\.)[^/\s]*\/api\/(v[34]\/|graphql))/i;
 
-function aliasExpanded(args) {
+export function aliasExpanded(args) {
   const { sub, rest } = gitSubcommand(args);
   const defs = args.map((a, i) => (args[i - 1] === "-c" ? /^alias\.([\w-]+)=(.+)$/.exec(a) : null)).filter(Boolean);
   const hit = defs.find((d) => d[1] === sub);
   return hit ? [...hit[2].replace(/^!/, "").trim().split(/\s+/).filter((w) => w !== "git"), ...rest] : args;
 }
 
+const glabVerbs = (verbs, kind = "publish") => Object.fromEntries(verbs.map((v) => [v, kind]));
 const GLAB = {
-  mr: { create: "publish", note: "publish", comment: "publish", update: "publish", close: "publish", reopen: "publish", approve: "publish", merge: "push" },
-  ci: { run: "publish", retry: "publish", cancel: "publish", delete: "publish", trigger: "publish" },
-  issue: { create: "publish", note: "publish", update: "publish", close: "publish", delete: "publish" },
-  release: { create: "push", delete: "publish" },
-  repo: { create: "publish", delete: "publish", archive: "publish" },
+  mr: { ...glabVerbs(["create", "note", "comment", "update", "close", "reopen", "approve", "revoke", "delete", "subscribe", "unsubscribe", "todo"]),
+    merge: "push", rebase: "push" },
+  ci: glabVerbs(["run", "retry", "cancel", "delete", "trigger"]),
+  issue: glabVerbs(["create", "note", "update", "close", "reopen", "delete", "subscribe", "unsubscribe"]),
+  incident: glabVerbs(["create", "note", "close", "reopen", "subscribe", "unsubscribe"]),
+  release: { create: "push", upload: "publish", delete: "publish" },
+  repo: glabVerbs(["create", "delete", "archive", "unarchive", "fork", "transfer", "update", "edit"]),
+  variable: glabVerbs(["set", "update", "delete", "import"]),
+  label: glabVerbs(["create", "delete", "edit"]),
+  snippet: glabVerbs(["create"]),
+  schedule: glabVerbs(["create", "delete", "run"]),
 };
 
 function glabAction(args) {
@@ -99,6 +108,15 @@ function ghAction(args) {
   return null;
 }
 
+/** The URL an HTTP call sends to a forge, chat or tracker through, or null. A send in the query string counts too. */
+function httpSend(seg) {
+  const target = seg.args.find((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a) || TRACKER_PATH.test(a));
+  if (!target) return null;
+  if (httpRequest(seg).writes) return target;
+  const method = target.replace(/^\w+:\/\/[^/]*/, "").split("?")[0].split("/").filter(Boolean).pop() ?? "";
+  return OUTBOUND_HOSTS.test(target) && RPC_SEND.test(method) ? target : null;
+}
+
 function ticketAction(seg) {
   const words = seg.cmd === "orca" && /^(jira|linear)$/.test(seg.args[0] ?? "") ? seg.args.slice(1) : TICKET_CLIS.has(seg.cmd) ? seg.args : null;
   return words && words.filter((a) => !a.startsWith("-")).slice(0, 3).some((w) => TICKET_WRITE.test(w)) ? "publish" : null;
@@ -127,8 +145,8 @@ export function outboundActions(command) {
         const elsewhere = seg.args.some((a) => /^(-R|--repo)(=|$)/.test(a));
         kind = POSTS.test(key) && !elsewhere ? "post" : "other";
       }
-    } else if (HTTP_CLIENTS.has(seg.cmd) && httpRequest(seg).writes) {
-      const target = seg.args.find((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a));
+    } else if (HTTP_CLIENTS.has(seg.cmd)) {
+      const target = httpSend(seg);
       if (target) [kind, key] = ["other", `${seg.cmd} ${target.replace(/^\w+:\/\//, "").split(/[/?]/)[0]}`];
     } else if (ticketAction(seg)) {
       [kind, key] = ["other", [seg.cmd, ...seg.args.filter((a) => !a.startsWith("-")).slice(0, 2)].join(" ")];
@@ -145,7 +163,7 @@ export function requiredApprovals(command) {
     const action = seg.cmd === "git" ? gitAction(seg.args)
       : seg.cmd === "gh" ? ghAction(seg.args)
       : seg.cmd === "glab" ? glabAction(seg.args)
-      : HTTP_CLIENTS.has(seg.cmd) && seg.args.some((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a)) && httpRequest(seg).writes ? "publish"
+      : HTTP_CLIENTS.has(seg.cmd) && httpSend(seg) ? "publish"
       : ticketAction(seg);
     if (action) needed.add(action);
   }
@@ -286,9 +304,9 @@ export function textProblems(message, command = message) {
 }
 
 const GIT_MESSAGE = /^(-m|--message|-[a-zA-Z]*m)$/;
-const GH_MESSAGE = /^(-t|--title|-b|--body|--notes|-n)$/;
+const GH_MESSAGE = /^(-t|--title|-b|--body|--notes|-n|--subject)$/;
 const GLAB_MESSAGE = /^(-t|--title|-d|--description|-m|--message)$/;
-const ATTACHED = /^(?:-[a-zA-Z]*m(?=\S)|--message=|--title=|--body=|--notes=)(.+)$/s;
+const ATTACHED = /^(?:-[a-zA-Z]*m(?=\S)|--message=|--title=|--body=|--notes=|--subject=|--description=)(.+)$/s;
 const GH_ATTACHED = /^(?:-[bt](?=\S))(.+)$/s;
 const FIELD = /^(-f|-F|--field|--raw-field)$/;
 const FIELD_ATTACHED = /^(?:-[fF]|--field=|--raw-field=)((body|title|message)=.+)$/s;
@@ -297,13 +315,15 @@ const FIELD_ATTACHED = /^(?:-[fF]|--field=|--raw-field=)((body|title|message)=.+
 export function outgoingText(command) {
   const parts = [];
   for (const seg of segments(String(command ?? ""))) {
+    if (ticketAction(seg)) parts.push(seg.args.join(" "));
     if (seg.cmd !== "git" && seg.cmd !== "gh" && seg.cmd !== "glab" && !HTTP_CLIENTS.has(seg.cmd)) continue;
     const { sub, rest } = seg.cmd === "git" ? gitSubcommand(seg.args) : { sub: "", rest: seg.args };
     if (seg.cmd === "git" && !["commit", "tag", "notes", "merge", "revert"].includes(sub)) continue;
     const flag = seg.cmd === "git" ? GIT_MESSAGE : seg.cmd === "glab" ? GLAB_MESSAGE : GH_MESSAGE;
     rest.forEach((a, i) => {
       const prev = rest[i - 1] ?? "";
-      if (flag.test(prev) || (FIELD.test(prev) && /^(body|title|message)=/.test(a)) || /^(-d|--data|--data-raw|--data-binary|--json)$/.test(prev)) parts.push(a);
+      if (flag.test(prev) || (FIELD.test(prev) && /^((body|title|message)=|query=\s*mutation\b)/.test(a))
+        || /^(-d|--data|--data-raw|--data-binary|--data-urlencode|--json|-F|--form|--form-string)$/.test(prev)) parts.push(a);
       if (/^--(data-raw|data|json)=/.test(a)) parts.push(a.replace(/^--[\w-]+=/, ""));
       const attached = ATTACHED.exec(a) ?? (seg.cmd === "gh" ? GH_ATTACHED.exec(a) ?? FIELD_ATTACHED.exec(a) : null);
       if (attached) parts.push(attached[1]);
@@ -328,8 +348,8 @@ export function messageFiles(command) {
     if (seg.cmd !== "git" && seg.cmd !== "gh") continue;
     seg.args.forEach((a, i) => {
       const next = seg.args[i + 1];
-      if ((a === "-F" || a === "--file" || a === "--body-file") && next && next !== "-" && !next.includes("=")) files.push(next);
-      const eq = /^--(file|body-file)=(.+)$/.exec(a);
+      if ((a === "-F" || a === "--file" || a === "--body-file" || a === "--notes-file") && next && next !== "-" && !next.includes("=")) files.push(next);
+      const eq = /^--(file|body-file|notes-file)=(.+)$/.exec(a);
       if (eq && eq[2] !== "-") files.push(eq[2]);
     });
   }

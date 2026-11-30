@@ -1,7 +1,6 @@
+import { aliasExpanded } from "./publish.mjs";
 import { gitSubcommand, segments } from "./shell.mjs";
 import { DEFAULT_LOCAL_SERVERS } from "./mcp.mjs";
-
-export { parseSegment, segments, splitCommand, stripHeredocs, tokenize } from "./shell.mjs";
 
 export const DEFAULT_CONFIG = Object.freeze({
   protectedBranches: ["main", "master", "develop", "release/*"],
@@ -61,7 +60,7 @@ function shortLetters(rest) {
 }
 
 function gitRule(seg, ctx) {
-  const { sub, rest: raw } = gitSubcommand(seg.args);
+  const { sub, rest: raw } = gitSubcommand(aliasExpanded(seg.args));
   if (sub !== "push") return allow;
   const rest = expandFlags(sub, raw);
   return pushRule(rest, shortLetters(rest), ctx);

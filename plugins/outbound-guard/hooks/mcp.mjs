@@ -38,12 +38,6 @@ function bareServer(name) {
   return name.replace(/^claude_ai_/i, "").toLowerCase();
 }
 
-function filled(v) {
-  if (Array.isArray(v)) return v.length > 0;
-  if (typeof v === "string") return v.trim() !== "";
-  return v !== null && typeof v === "object" && Object.keys(v).length > 0;
-}
-
 function someEntry(value, test, depth = 0) {
   if (!value || typeof value !== "object") return false;
   if (depth > MAX_DEPTH) return true;

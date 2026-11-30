@@ -469,7 +469,6 @@ export function parseSegment(segment) {
   while (/\)$/.test(text) && (text.match(/\)/g) ?? []).length > (text.match(/\(/g) ?? []).length) text = text.slice(0, -1).trimEnd();
   const words = tokenize(text);
   const env = {};
-  const inputs = [];
   const glued = /^([\w./-]+)<<<(.+)$/s.exec(words[0] ?? "");
   if (glued) words.splice(0, 1, glued[1], "<<<", glued[2]);
   let changed = true;
@@ -493,17 +492,7 @@ export function parseSegment(segment) {
       words.shift();
       changed = true;
     } else {
-      if ((words[0] ?? "").split("/").pop() === "aws-vault" && words[1] === "exec") {
-        const profile = words.slice(2).find((w, k, rest) => !w.startsWith("-") && !/^(-d|--duration|-r|--region|-t|--mfa-token|-j)$/.test(rest[k - 1] ?? ""));
-        if (profile) env.AWS_PROFILE = profile;
-      }
       const kept = [...words];
-      if (words[0] === "xargs") {
-        const a = words.findIndex((w, k) => k > 0 && (w === "-a" || w === "--arg-file"));
-        if (a !== -1 && words[a + 1]) inputs.push(words[a + 1]);
-        const attached = words.find((w) => /^(-a\S|--arg-file=)/.test(w));
-        if (attached) inputs.push(attached.replace(/^(-a|--arg-file=)/, ""));
-      }
       if (dropWrapper(words)) {
         if (words.every((w, k) => /^[0-9]*[<>&]/.test(w) || /^[0-9]*[<>]+&?$/.test(words[k - 1] ?? ""))) {
           words.splice(0, words.length, ...kept);
@@ -513,13 +502,13 @@ export function parseSegment(segment) {
       }
     }
   }
-  if (["esac", "fi", "done"].includes(words[0])) return { cmd: "", args: words.slice(1), env, text, inputs };
+  if (["esac", "fi", "done"].includes(words[0])) return { cmd: "", args: words.slice(1), env, text };
   if (words.length === 0) {
-    return Object.keys(env).length > 0 || inputs.length > 0 ? { cmd: "", args: [], env, text, inputs } : null;
+    return Object.keys(env).length > 0 ? { cmd: "", args: [], env, text } : null;
   }
   const which = /^\$\((?:which|command\s+-v|type\s+-p)\s+([\w./-]+)\)$/.exec(words[0]);
   const cmd = (which ? which[1] : words[0]).split("/").pop();
-  return { cmd, args: words.slice(1), env, text, inputs };
+  return { cmd, args: words.slice(1), env, text };
 }
 
 /** Git's subcommand and its arguments, past global options such as -C, -c, --git-dir. */
@@ -634,24 +623,18 @@ export const HTTP_CLIENTS = new Set(["curl", "wget", "http", "https", "xh", "xhs
 const CURL_VALUE = "XdFTHoueAbcKrwmyYzEDQ";
 const LONG_HTTP_VALUE = /^--(request|data|data-\w+|form|form-string|json|upload-file|config|header|output|user|post-data|post-file|body-data|body-file|method|url|cookie|referer|user-agent)$/;
 
-/** An HTTP client call: whether it writes (non-GET or a body) and which local files it sends. */
+/** An HTTP client call: whether it writes (non-GET or a body). */
 export function httpRequest(seg) {
   const a = seg.args;
   let writes = false;
-  const files = [];
   const value = (flag, v) => {
     if (v === undefined) return;
     if (/^(-X|--request|--method)$/.test(flag)) {
       if (!/^(GET|HEAD|OPTIONS)$/i.test(v)) writes = true;
     } else if (/^(-d|-F|--data|--data-\w+|--form|--form-string|--json|--post-data|--body-data)$/.test(flag)) {
       writes = true;
-      const at = (flag === "--data-urlencode" ? /^[^=]*@(.+)$/ : /(?:^|=)@([^;,]+)/).exec(v);
-      if (at && at[1] !== "-") files.push(at[1]);
     } else if (/^(-T|--upload-file|--post-file|--body-file)$/.test(flag)) {
       writes = true;
-      files.push(v);
-    } else if (/^(-K|--config)$/.test(flag)) {
-      files.push(v);
     }
   };
   const httpie = seg.cmd === "http" || seg.cmd === "https" || seg.cmd === "xh" || seg.cmd === "xhs" || seg.cmd === "httpie";
@@ -676,11 +659,8 @@ export function httpRequest(seg) {
       positional += 1;
       if (positional === 1 && /^(POST|PUT|PATCH|DELETE)$/i.test(x)) writes = true;
       const item = /^[^=:@\s]+(:=@|=@|@|:=|=)(.*)$/.exec(x);
-      if (item && !/^[a-z]+:\/\//i.test(x) && !x.includes("==")) {
-        writes = true;
-        if (item[1].endsWith("@")) files.push(item[2]);
-      }
+      if (item && !/^[a-z]+:\/\//i.test(x) && !x.includes("==")) writes = true;
     }
   }
-  return { writes, files };
+  return { writes };
 }

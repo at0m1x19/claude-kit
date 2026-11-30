@@ -61,6 +61,8 @@ test("a push warns about credentials and attribution in the unpushed commits", a
   expect(v.needs[0].reason).not.toContain(token);
   expect(judge(bash("git push"), { config, messages: ["push"], pushed: { messages: "Fix login", added: "+const hi = \"Привет\"" } }).needs.length).toBe(0);
   expect(judge(bash("git push"), { config, messages: ["push"], pushed: { messages: "Починил логин", added: "" } }).needs[0].reason).toContain("Cyrillic");
+  const attributed = { messages: "Fix login\n\nCo-Authored-By: Claude <noreply@anthropic.com>", added: "" };
+  expect(judge(bash("git push"), { config, messages: ["push"], pushed: attributed }).needs[0].reason).toContain("AI attribution");
 });
 
 test("MCP: reads, local servers and listed own-data edits pass; every other write asks", async () => {
@@ -148,6 +150,33 @@ test("MCP names: camelCase and prefixed reads pass, compound writes ask, each to
   const draft = judge({ tool: "mcp__mail__create_draft", input: {} }, { config }).needs[0].key;
   const send = judge({ tool: "mcp__mail__send_draft", input: {} }, { config }).needs[0].key;
   expect(draft).not.toBe(send);
+});
+
+test("sends through query strings, self-hosted trackers, tracker variables and more glab commands ask", async () => {
+  for (const c of [`curl "https://slack.com/api/chat.postMessage?channel=C&text=hi"`, `curl "https://api.telegram.org/bot1/sendMessage?chat_id=1&text=hi"`,
+    "curl https://slack.com/api/chat.update?ts=1", `curl -X POST "$JIRA_URL/rest/api/2/issue/A-1/comment" -d x`,
+    "curl -X POST https://jira.acme.com/rest/api/2/issue/A-1/comment -d x", `curl -X POST "$GITHUB_API_URL/repos/o/r/issues" -d x`,
+    "glab mr delete 5", "glab issue reopen 3", "glab mr rebase 3", "glab release upload v1 f", "glab incident note 1 -m x", "glab variable set X 1"]) {
+    expect(`${c} → ${needs(c)}`).toBe(`${c} → ask`);
+  }
+  for (const c of [`curl "https://slack.com/api/conversations.history?channel=C"`, "curl https://acme.atlassian.net/rest/api/2/issue/A-1/comment",
+    `curl "https://acme.atlassian.net/rest/api/2/search?jql=order+by+created"`, "curl -X POST localhost:3000/api -d x", "glab mr list"]) {
+    expect(`${c} → ${needs(c)}`).toBe(`${c} → allow`);
+    expect(`${c} → ${isOutbound(bash(c), { config })}`).toBe(`${c} → false`);
+  }
+});
+
+test("a force-push through an inline alias is judged like git push", async () => {
+  expect(needs("git -c alias.x=push x --force origin main", ["push"])).toBe("deny");
+  expect(needs("git -c alias.x=push x --force origin feature/y", ["push"])).toBe("ask");
+});
+
+test("Cyrillic is refused in ticket CLI text, glab descriptions, merge subjects and form fields", async () => {
+  for (const c of [`orca linear comment ABC-1 --body "Готово"`, `jira issue comment add A-1 "Готово"`, `glab mr create --description="Привет"`,
+    `gh pr merge 1 --subject "Привет"`, `curl -X POST https://hooks.slack.com/x --data-urlencode "text=Привет"`]) {
+    expect(`${c} → ${refusal(c) ? "refused" : "passed"}`).toBe(`${c} → refused`);
+  }
+  expect(refusal("orca linear comment ABC-1 --body ok")).toBe(null);
 });
 
 test("forge edits beyond create/comment always ask", async () => {
