@@ -24,18 +24,6 @@ const GH_PUBLISH = {
 const GH_NESTED = { repo: { "deploy-key": new Set(["add", "delete"]) }, issue: { develop: true } };
 const OUTBOUND_HOSTS = /(hooks\.slack\.com|slack\.com\/api|discord(app)?\.com\/api|api\.telegram\.org|graph\.microsoft\.com|webhook\.office\.com|chat\.googleapis\.com|gmail\.googleapis\.com|\.atlassian\.net|api\.linear\.app|api\.notion\.com|api\.bitbucket\.org|dev\.azure\.com|\.visualstudio\.com|\.zendesk\.com\/api|api\.trello\.com|app\.asana\.com\/api|api\.clickup\.com|sentry\.io\/api|api\.sendgrid\.com|api\.mailgun\.net|api\.twilio\.com|api\.pagerduty\.com|api\.opsgenie\.com)/i;
 const WEBHOOK_VAR = /^\$\{?\w*(WEBHOOK|HOOK_URL|SLACK|TEAMS|DISCORD)\w*\}?/i;
-const PACKAGE_PUBLISH = {
-  npm: /^(publish|pub|unpublish|deprecate|dist-tag)$/, "docker-compose": /^push$/, pnpm: /^publish$/, yarn: /^(publish|npm)$/, bun: /^publish$/, cargo: /^publish$/, gem: /^push$/, twine: /^upload$/,
-  poetry: /^publish$/, docker: /^(push|image)$/, podman: /^push$/, helm: /^push$/, flit: /^publish$/, hatch: /^publish$/, uv: /^publish$/,
-  lerna: /^publish$/, mvn: /^deploy$/, gradle: /^publish\w*$/, gradlew: /^publish\w*$/, dotnet: /^nuget$/, vsce: /^publish$/,
-  ovsx: /^publish$/, goreleaser: /^release$/, changeset: /^publish$/, "semantic-release": /^/, "release-it": /^/,
-};
-const PM_VALUE_OPTS = /^(--filter|-F|--workspace|-w|--registry|--tag|--access|--otp|--dir|-C|--prefix|--cwd|-p|--project)$/;
-const RUNNERS = new Set(["npx", "bunx", "pnpx", "uvx"]);
-const DEPLOYS = {
-  fly: /^deploy$/, flyctl: /^deploy$/, firebase: /^deploy$/, wrangler: /^(deploy|publish)$/, netlify: /^deploy$/, railway: /^up$/,
-  eb: /^deploy$/, gcloud: /^(app|run|functions)\s+deploy$/, az: /^(webapp|functionapp|staticwebapp)\s+(deploy|up)$/,
-};
 const TICKET_CLIS = new Set(["jira", "acli", "linear"]);
 const TICKET_WRITE = /^(create|new|add|comment|update|edit|set|transition|move|assign|unassign|delete|remove|close|reopen|link|attach|upload|post|send|log|archive)$/i;
 const FORGE_API = /(api\.github\.com|github\.com\/api|gitlab\.[^/\s]*\/api|\/\/[^/\s]*(github|gitlab|ghe|git\.)[^/\s]*\/api\/(v[34]\/|graphql))/i;
@@ -111,46 +99,6 @@ function ghAction(args) {
   return null;
 }
 
-function packageTool(seg) {
-  let cmd = seg.cmd;
-  let args = seg.args;
-  if (RUNNERS.has(cmd) || (/^(pnpm|yarn|bun)$/.test(cmd) && /^(dlx|exec|x)$/.test(args[0] ?? ""))) {
-    const rest = RUNNERS.has(cmd) ? args : args.slice(1);
-    const at = rest.findIndex((a) => !a.startsWith("-"));
-    if (at === -1) return null;
-    cmd = rest[at].replace(/^@[^/]+\//, "").replace(/@[^/]*$/, "");
-    args = rest.slice(at + 1);
-  }
-  if (/^python\d*(\.\d+)?$/.test(cmd) && args[0] === "-m") [cmd, args] = [args[1] ?? "", args.slice(2)];
-  const base = cmd.split("/").pop();
-  return { cmd: base === "mvnw" ? "mvn" : base, args };
-}
-
-function packageAction(seg) {
-  const tool = packageTool(seg);
-  const sub = tool && PACKAGE_PUBLISH[tool.cmd];
-  if (!sub) return null;
-  const words = tool.args.filter((a, i) => !a.startsWith("-") && !PM_VALUE_OPTS.test(tool.args[i - 1] ?? ""));
-  if (tool.args.some((a) => a === "--dry-run" || a === "-n" || a === "--dryrun")) return null;
-  if (tool.cmd === "docker") {
-    if (words[0] === "push" || (words[0] === "image" && words[1] === "push") || (words[0] === "compose" && words.includes("push"))) return "publish";
-    return (words[0] === "buildx" || words[0] === "build") && tool.args.some((a) => a === "--push" || /^--output=.*push=true/.test(a)) ? "publish" : null;
-  }
-  if (tool.cmd === "yarn" && words[0] === "npm") return words[1] === "publish" ? "publish" : null;
-  if (tool.cmd === "dotnet") return words[0] === "nuget" && words[1] === "push" ? "publish" : null;
-  if (tool.cmd === "npm" && words[0] === "dist-tag") return /^(add|rm)$/.test(words[1] ?? "") ? "publish" : null;
-  if (/^(semantic-release|release-it)$/.test(tool.cmd)) return "publish";
-  return words.some((w) => sub.test(w)) && (tool.cmd !== "mvn" || words.includes("deploy")) ? "publish" : null;
-}
-
-function deployAction(seg) {
-  const words = seg.args.filter((a, i) => !a.startsWith("-") && !/^--?(project|region|config|app|name|resource-group|g|n)$/.test(seg.args[i - 1] ?? ""));
-  if (seg.cmd === "vercel") return words.length === 0 || /^(deploy|redeploy|promote|rollback)$/.test(words[0]) ? "vercel deploy" : null;
-  const rule = DEPLOYS[seg.cmd];
-  if (!rule || seg.args.some((a) => a === "--dry-run")) return null;
-  return rule.test(words.slice(0, rule.source.includes("\\s") ? 2 : 1).join(" ")) ? `${seg.cmd} ${words.slice(0, 2).join(" ")}`.trim() : null;
-}
-
 function ticketAction(seg) {
   const words = seg.cmd === "orca" && /^(jira|linear)$/.test(seg.args[0] ?? "") ? seg.args.slice(1) : TICKET_CLIS.has(seg.cmd) ? seg.args : null;
   return words && words.filter((a) => !a.startsWith("-")).slice(0, 3).some((w) => TICKET_WRITE.test(w)) ? "publish" : null;
@@ -182,10 +130,6 @@ export function outboundActions(command) {
     } else if (HTTP_CLIENTS.has(seg.cmd) && httpRequest(seg).writes) {
       const target = seg.args.find((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a));
       if (target) [kind, key] = ["other", `${seg.cmd} ${target.replace(/^\w+:\/\//, "").split(/[/?]/)[0]}`];
-    } else if (deployAction(seg)) {
-      [kind, key] = ["other", deployAction(seg)];
-    } else if (packageAction(seg)) {
-      [kind, key] = ["other", `${packageTool(seg).cmd} publish`];
     } else if (ticketAction(seg)) {
       [kind, key] = ["other", [seg.cmd, ...seg.args.filter((a) => !a.startsWith("-")).slice(0, 2)].join(" ")];
     }
@@ -202,7 +146,7 @@ export function requiredApprovals(command) {
       : seg.cmd === "gh" ? ghAction(seg.args)
       : seg.cmd === "glab" ? glabAction(seg.args)
       : HTTP_CLIENTS.has(seg.cmd) && seg.args.some((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a)) && httpRequest(seg).writes ? "publish"
-      : packageAction(seg) ?? ticketAction(seg);
+      : ticketAction(seg);
     if (action) needed.add(action);
   }
   return [...needed];

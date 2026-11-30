@@ -45,11 +45,13 @@ test("the user's own words approve a push for the turn; a new turn clears it", a
   expect((await checkBash($, "git push origin feature/x")).decision).toBe("ask");
 });
 
-test("MCP writes ask, reads pass", async ($, on) => {
+test("MCP calls that may reach people ask; reads and own-data edits pass", async ($, on) => {
   setup(on);
   await say($, "plan my week");
   expect((await $.tool.check({ tool: "mcp__claude_ai_Google_Calendar__list_events", input: {} })).decision).toBe("allow");
-  expect((await $.tool.check({ tool: "mcp__claude_ai_Google_Calendar__create_event", input: {} })).decision).toBe("ask");
+  expect((await $.tool.check({ tool: "mcp__claude_ai_Google_Calendar__create_event", input: { summary: "Focus" } })).decision).toBe("allow");
+  expect((await $.tool.check({ tool: "mcp__claude_ai_Google_Calendar__create_event", input: { attendees: ["a@b.c"] } })).decision).toBe("ask");
+  expect((await $.tool.check({ tool: "mcp__claude_ai_Figma__use_figma", input: {} })).decision).toBe("allow");
   expect((await $.tool.check({ tool: "mcp__slack__send_message", input: {}, isReadOnly: true })).decision).toBe("allow");
 });
 

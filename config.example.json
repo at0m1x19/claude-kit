@@ -1,7 +1,5 @@
 {
   "prodAwsProfiles": ["prod", "production", "prd"],
-  "prodMarkers": ["(?<![a-z0-9])(prod|production|prd)(?![a-z0-9])"],
-  "prodHosts": [],
   "protectedBranches": ["main", "master", "develop", "release/*"],
   "doneNotify": { "afterSeconds": 30 },
   "autoFormat": { "format": true, "commentRules": true }

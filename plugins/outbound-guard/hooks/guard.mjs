@@ -1,4 +1,4 @@
-import { needsKubeContext, normalizeConfig } from "./cloud.mjs";
+import { normalizeConfig } from "./rules.mjs";
 import { isLocalServer } from "./mcp.mjs";
 import { isOutbound, judge, question, refusal, SUBAGENT_DENY } from "./outbound.mjs";
 import { messageFiles, outboundActions, ownWords, requiredApprovals } from "./publish.mjs";
@@ -126,11 +126,10 @@ async function check($, e, next) {
 }
 
 async function context($, call) {
-  const ctx = { config, messages: messages ?? [await promptFromTranscript($)], currentBranch: null, kubeContext: null };
+  const ctx = { config, messages: messages ?? [await promptFromTranscript($)], currentBranch: null };
   if (call.tool !== "Bash") return ctx;
   const command = call.input.command;
   ctx.cwd = await $.session.cwd();
-  ctx.envAwsProfile = (await $.env.get("AWS_PROFILE")) ?? (await $.env.get("AWS_DEFAULT_PROFILE")) ?? null;
   if (outboundActions(command).some((a) => a.kind === "push")) {
     const git = (args) => $.process.run(["git", ...args], { cwd: ctx.cwd, timeoutMs: 3000 });
     const branch = await git(["branch", "--show-current"]);
@@ -142,12 +141,6 @@ async function context($, call) {
       messages: notes.exitCode === 0 ? notes.stdout : "",
       added: patch.exitCode === 0 ? patch.stdout.slice(0, 2_000_000).split("\n").filter((l) => /^\+(?!\+\+)/.test(l)).join("\n") : "",
     };
-  }
-  if (needsKubeContext(command)) {
-    try {
-      const kube = await $.process.run(["kubectl", "config", "current-context"], { cwd: ctx.cwd, timeoutMs: 5000 });
-      ctx.kubeContext = kube.exitCode === 0 ? kube.stdout.trim() : null;
-    } catch {}
   }
   return ctx;
 }
@@ -198,11 +191,11 @@ function remember(what, text) {
 function describe() {
   return [
     "outbound-guard asks before: git push, gh/glab posts and merges, writes to forge, chat and ticket APIs or CLIs,",
-    "package publishes, prod cloud changes, and MCP tools that are not reads.",
+    "and MCP calls that may reach other people (own-data connectors edit silently).",
     `config: ${configSource}`,
     `protected branches: ${config.protectedBranches.join(", ")}`,
-    `prod AWS profiles: ${config.prodAwsProfiles.join(", ")}`,
     `local MCP servers (never asked): ${config.localMcpServers.join(", ")}`,
+    `own-data MCP servers (ask only to send, share or invite): ${config.ownDataMcpServers.join(", ")}`,
     `approved this turn: ${approved.size > 0 ? [...approved].join(", ") : "nothing"}`,
     log.length > 0 ? `recent:\n${log.join("\n")}` : "no decisions yet in this session",
   ].join("\n");

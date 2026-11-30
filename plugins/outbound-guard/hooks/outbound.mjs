@@ -1,4 +1,4 @@
-import { classify } from "./cloud.mjs";
+import { classify } from "./rules.mjs";
 import { mcpParts, mcpVerdict } from "./mcp.mjs";
 import { approvedBy, outboundActions, outgoingText, requiredApprovals, textProblems } from "./publish.mjs";
 import { tokenMatches } from "./tokens.mjs";
@@ -16,9 +16,13 @@ export function refusal(command, fileTexts = []) {
   return problems.length > 0 ? `outbound-guard blocked this command: ${problems.join("; ")}. Fix the text and run it again.` : null;
 }
 
+function mcp(call, ctx) {
+  return mcpVerdict(call.tool, call.isReadOnly, ctx.config.localMcpServers, ctx.config.ownDataMcpServers, call.input);
+}
+
 /** True when the call sends something out at all, whatever the user approved. */
 export function isOutbound(call, ctx) {
-  if (call.tool !== "Bash") return mcpVerdict(call.tool, call.isReadOnly, ctx.config.localMcpServers) === "ask";
+  if (call.tool !== "Bash") return mcp(call, ctx) === "ask";
   const command = String(call.input?.command ?? "");
   return outboundActions(command).length > 0 || classify(command, ctx).action !== "allow";
 }
@@ -26,14 +30,14 @@ export function isOutbound(call, ctx) {
 /** { deny } for a hard block, else { needs }: what still needs the person. */
 export function judge(call, ctx) {
   if (call.tool !== "Bash") {
-    if (mcpVerdict(call.tool, call.isReadOnly, ctx.config.localMcpServers) === "allow") return { needs: [] };
+    if (mcp(call, ctx) === "allow") return { needs: [] };
     const { server, name } = mcpParts(call.tool);
-    return { needs: [{ key: `mcp:${server}:${name}`, reason: `writes through the ${server.replace(/^claude_ai_/, "")} connector (${name})` }] };
+    return { needs: [{ key: `mcp:${server}:${name}`, reason: `may reach other people through the ${server.replace(/^claude_ai_/, "")} connector (${name})` }] };
   }
   const command = String(call.input?.command ?? "");
-  const cloud = classify(command, ctx);
-  if (cloud.action === "deny") {
-    return { deny: `outbound-guard blocked this command: ${cloud.reason}. Do not retry it or work around it; tell the user what you wanted to do.` };
+  const rule = classify(command, ctx);
+  if (rule.action === "deny") {
+    return { deny: `outbound-guard blocked this command: ${rule.reason}. Do not retry it or work around it; tell the user what you wanted to do.` };
   }
   const needs = [];
   const actions = outboundActions(command);
@@ -41,7 +45,7 @@ export function judge(call, ctx) {
     if (WORDING[kind] && approvedBy(WORDING[kind], ctx.messages ?? [])) continue;
     needs.push({ key, reason: `runs \`${key}\`, which sends something outside this machine` });
   }
-  if (cloud.action === "ask") needs.push({ key: `cloud:${cloud.label}`, reason: cloud.reason });
+  if (rule.action === "ask") needs.push({ key: `rule:${rule.label}`, reason: rule.reason });
   if (actions.some((a) => a.kind === "push") && ctx.pushed) {
     const found = tokenMatches(ctx.pushed.added ?? "").map((t) => `${t.name} ${t.masked}`);
     const notes = [];
