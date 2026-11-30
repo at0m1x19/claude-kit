@@ -1,5 +1,5 @@
 import { classify } from "./rules.mjs";
-import { mcpHint, mcpParts, mcpRefusal, mcpVerdict } from "./mcp.mjs";
+import { mcpParts, mcpVerdict } from "./mcp.mjs";
 import { approvedBy, outboundActions, outgoingText, requiredApprovals, textProblems } from "./publish.mjs";
 import { tokenMatches } from "./tokens.mjs";
 
@@ -31,10 +31,8 @@ export function isOutbound(call, ctx) {
 export function judge(call, ctx) {
   if (call.tool !== "Bash") {
     if (mcp(call, ctx) === "allow") return { needs: [] };
-    const refused = mcpRefusal(call.tool, call.input);
-    if (refused) return { deny: refused };
     const { server, name } = mcpParts(call.tool);
-    return { needs: [{ key: `mcp:${server}:${name}`, reason: `may reach other people through the ${server.replace(/^claude_ai_/, "")} connector (${name})${mcpHint(call.tool)}` }] };
+    return { needs: [{ key: `mcp:${server}:${name}`, reason: `may reach other people through the ${server.replace(/^claude_ai_/, "")} connector (${name})` }] };
   }
   const command = String(call.input?.command ?? "");
   const rule = classify(command, ctx);

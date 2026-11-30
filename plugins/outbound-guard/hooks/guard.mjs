@@ -191,7 +191,7 @@ function remember(what, text) {
 function describe() {
   return [
     "outbound-guard asks before: git push, gh/glab posts and merges, writes to forge, chat and ticket APIs or CLIs,",
-    "and MCP writes, except known edits of your own data (Figma, Claude Docs, Calendar without guests, drafts).",
+    "and MCP writes, except known edits of your own data (Figma, Claude Docs without comments, Gmail drafts, Quizlet).",
     `config: ${configSource}`,
     `protected branches: ${config.protectedBranches.join(", ")}`,
     `local MCP servers (never asked): ${config.localMcpServers.join(", ")}`,

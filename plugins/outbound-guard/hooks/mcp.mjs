@@ -6,12 +6,8 @@ const WRITE_WORDS = /^(resolve|update|delete|remove|send|post|write|replace|shar
 
 export const DEFAULT_LOCAL_SERVERS = Object.freeze(["claude-in-chrome", "cmux-cua", "computer-use", "Claude_Browser", "remote-devices",
   "easel", "pycharm", "plugin-authoring", "ide"]);
-const RECIPIENT_KEYS = /^(to|cc|bcc|emails?|emailaddress(es)?)$|(attendee|participant|guest|invitee|recipient)s?(emails?)?$/;
 const MAX_DEPTH = 64;
 
-const noRecipients = (input) => !someEntry(input, (k, v) => RECIPIENT_KEYS.test(k) && filled(v));
-const quiet = (input) => input?.notificationLevel === "NONE";
-const ownCalendar = (input) => input?.calendarId === undefined || input.calendarId === "primary";
 const noComment = (input) => !someEntry(input, (k, v) => (k === "object" && v === "utterance")
   || (k === "answering" && v !== null && v !== undefined && v !== ""));
 const always = () => true;
@@ -23,16 +19,9 @@ const SILENT = {
     "generate_diagram", "generate_image", "generate_vector_illustration", "weave_build_workflow", "weave_run_model", "weave_run_tool",
     "weave_cancel_tool_run", "weave_upload_asset"].map((t) => [t, always])),
   claude_docs: { create: noComment, batch: noComment, update: noComment, delete: always },
-  google_calendar: {
-    create_event: (input) => ownCalendar(input) && noRecipients(input),
-    update_event: (input) => ownCalendar(input) && noRecipients(input) && quiet(input),
-    delete_event: (input) => ownCalendar(input) && quiet(input),
-  },
   gmail: Object.fromEntries(["create_draft", "update_draft", "delete_draft", "create_reply_draft", "create_forward_draft"].map((t) => [t, always])),
   quizlet: { "generate-flashcards": always },
 };
-
-const NOTIFYING_EVENT = new Set(["update_event", "delete_event"]);
 
 /** { server, name } of an MCP tool name, or null for any other tool. */
 export function mcpParts(tool) {
@@ -71,24 +60,6 @@ function silentByConfig(tool, silentTools) {
 
 function own(table, key) {
   return table && Object.hasOwn(table, key) ? table[key] : undefined;
-}
-
-function notifyingEvent(tool) {
-  const parts = mcpParts(tool);
-  return parts !== null && bareServer(parts.server) === "google_calendar" && NOTIFYING_EVENT.has(parts.name);
-}
-
-/** A line for the permission question when a calendar change would email the attendees. */
-export function mcpHint(tool) {
-  return notifyingEvent(tool) ? "; the connector emails the attendees unless notificationLevel is NONE" : "";
-}
-
-/** Why a calendar change is refused before anyone is asked: it leaves notificationLevel to the connector's default, ALL. */
-export function mcpRefusal(tool, input) {
-  if (!notifyingEvent(tool) || (input !== null && typeof input === "object" && input.notificationLevel !== undefined)) return null;
-  return "outbound-guard refused this calendar change: notificationLevel is not set, and the connector then emails every attendee. "
-    + "Call it again with notificationLevel set: \"NONE\" when the event has no other attendees or they should not be told "
-    + "(runs without a question), \"ALL\" or \"EXTERNAL_ONLY\" to notify them (asks the user first).";
 }
 
 function words(name) {
