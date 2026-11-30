@@ -1,6 +1,6 @@
 {
   "name": "outbound-guard",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Asks before anything leaves the machine and reaches people: git push, PR/issue/chat/ticket posts, and MCP writes other than known edits of your own data. Subagents may not do these at all. Blocks force-push and remote delete of protected branches.",
   "author": {
     "name": "Egor Rachkovskii"

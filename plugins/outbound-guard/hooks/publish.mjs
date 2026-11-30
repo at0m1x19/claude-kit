@@ -86,8 +86,8 @@ export function outboundActions(command) {
   for (const seg of segments(String(command ?? ""))) {
     let kind = null;
     let key = "";
-    if (seg.cmd === "git" && seg.args.some((a, i) => /^alias\./i.test(a) && (seg.args[i - 1] === "-c" || /^--config-env$/.test(seg.args[i - 1] ?? "")))) {
-      [kind, key] = ["other", "git -c alias"];
+    if (seg.cmd === "git" && seg.args.some((a, i) => /^(--config-env=)?alias\./i.test(a) && (/^--config-env=/i.test(a) || /^(-c|--config-env)$/.test(seg.args[i - 1] ?? "")))) {
+      [kind, key] = ["other", `git alias: ${seg.text}`];
     } else if (seg.cmd === "git") {
       const action = gitAction(seg.args);
       const { sub } = gitSubcommand(seg.args);

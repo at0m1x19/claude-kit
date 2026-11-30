@@ -137,3 +137,14 @@ test("allowing an asked call once allows the same action for the rest of the tur
   await say($, "next task");
   expect((await checkBash($, "git push origin feature/y")).decision).toBe("ask");
 });
+
+test("allowing one inline-alias call does not allow a different one", async ($, on) => {
+  setup(on);
+  on("tool.run", () => ({ result: "ran" }));
+  await say($, "push");
+  const first = await $.tool.check({ tool: "Bash", input: { command: "git -c alias.st=status st" }, tool_use_id: "a1" });
+  expect(first.decision).toBe("ask");
+  await $.tool.run({ tool: "Bash", input: { command: "git -c alias.st=status st" }, tool_use_id: "a1" });
+  expect((await checkBash($, "git -c alias.x=push x --force origin main")).decision).toBe("ask");
+  expect((await checkBash($, "P=push git --config-env=alias.x=P x origin main")).decision).toBe("ask");
+});
