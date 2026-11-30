@@ -7,13 +7,12 @@ const WRITE_WORDS = /^(resolve|update|delete|remove|send|post|write|replace|shar
 export const DEFAULT_LOCAL_SERVERS = Object.freeze(["claude-in-chrome", "cmux-cua", "computer-use", "Claude_Browser", "remote-devices",
   "easel", "pycharm", "plugin-authoring", "ide"]);
 const RECIPIENT_KEYS = /^(to|cc|bcc|emails?|emailaddress(es)?)$|(attendee|participant|guest|invitee|recipient)s?(emails?)?$/;
-const NOTIFY_KEYS = /^(notificationlevel|sendupdates|sendnotifications?)$/;
-const QUIET = /^(none|no|false)$/i;
 const MAX_DEPTH = 8;
 
 const noRecipients = (input) => !someEntry(input, (k, v) => RECIPIENT_KEYS.test(k) && filled(v));
-const quiet = (input) => someEntry(input, (k, v) => NOTIFY_KEYS.test(k) && (v === false || QUIET.test(String(v))));
-const noComment = (input) => !someEntry(input, (k, v) => (k === "object" && v === "utterance") || (k === "answering" && filled(v)));
+const quiet = (input) => input?.notificationLevel === "NONE";
+const noComment = (input) => !someEntry(input, (k, v) => (k === "object" && v === "utterance") || (k === "type" && v === "mention")
+  || (k === "answering" && filled(v)));
 const always = () => true;
 
 /** Writes on the person's own data that reach nobody else; any other write on these servers asks. */
@@ -29,8 +28,6 @@ const SILENT = {
     delete_event: quiet,
   },
   gmail: Object.fromEntries(["create_draft", "update_draft", "delete_draft", "create_reply_draft", "create_forward_draft"].map((t) => [t, always])),
-  google_drive: Object.fromEntries(["create_file", "update_file", "copy_file", "move_file", "rename_file", "delete_file", "trash_file",
-    "create_folder", "upload_file"].map((t) => [t, always])),
   quizlet: { "generate-flashcards": always },
 };
 
@@ -58,12 +55,21 @@ function filled(v) {
 }
 
 function someEntry(value, test, depth = 0) {
-  if (!value || typeof value !== "object" || depth > MAX_DEPTH) return false;
+  if (!value || typeof value !== "object") return false;
+  if (depth > MAX_DEPTH) return true;
   return Object.entries(value).some(([k, v]) => test(k.replace(/[_-]/g, "").toLowerCase(), v) || someEntry(v, test, depth + 1));
 }
 
 function silentByConfig(tool, silentTools) {
-  return silentTools.some((t) => (t.endsWith("*") ? tool.startsWith(t.slice(0, -1)) : tool === t));
+  const parts = mcpParts(tool);
+  return silentTools.some((t) => {
+    const wild = /^mcp__(.+?)__\*$/.exec(t);
+    return wild ? wild[1] === parts.server : !t.includes("*") && t === tool;
+  });
+}
+
+function own(table, key) {
+  return table && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
 /** A line for the permission question when a calendar change would email the attendees. */
@@ -85,7 +91,7 @@ export function mcpVerdict(tool, isReadOnly, localServers = DEFAULT_LOCAL_SERVER
   if (/^((create|start|end)_session|complete_authentication)$/.test(w.join("_"))) return "allow";
   if (!writes(w)) return "allow";
   if (silentByConfig(tool, silentTools)) return "allow";
-  const rule = SILENT[bareServer(parts.server)]?.[parts.name];
+  const rule = own(own(SILENT, bareServer(parts.server)), parts.name);
   return rule && rule(input) ? "allow" : "ask";
 }
 
