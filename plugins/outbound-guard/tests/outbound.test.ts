@@ -100,3 +100,27 @@ test("MCP names: camelCase and prefixed reads pass, compound writes ask, each to
   const send = judge({ tool: "mcp__gmail__send_draft", input: {} }, { config }).needs[0].key;
   expect(draft).not.toBe(send);
 });
+
+test("deploys, wrapper publishes and edits beyond create/comment always ask", async () => {
+  for (const c of ["./mvnw deploy", "docker build -t x . --push", "npm unpublish x@1", "uvx twine upload dist/*", "docker-compose push",
+    "fly deploy", "firebase deploy", "wrangler deploy", "gcloud run deploy svc", "az webapp deploy --name app", "vercel", "netlify deploy --prod",
+    "gh pr review 5 --approve", "gh pr edit 3 --base main", "gh issue create -R other/repo -t x"]) {
+    expect(`${c} → ${needs(c, ["create a PR and push"])}`).toBe(`${c} → ask`);
+  }
+  for (const c of ["./mvnw test", "docker build -t x .", "npm dist-tag ls x", "wrangler dev", "vercel dev", "gcloud run services list"]) {
+    expect(`${c} → ${needs(c)}`).toBe(`${c} → allow`);
+  }
+  const a = judge(bash(`gh api graphql -f query="mutation { resolveReviewThread(input:{}) { x } }"`), { config }).needs[0].key;
+  const b = judge(bash(`gh api graphql -f query="mutation { mergePullRequest(input:{}) { x } }"`), { config }).needs[0].key;
+  expect(a).not.toBe(b);
+});
+
+test("MCP: a read verb first stays a read even with a write-like noun", async () => {
+  for (const t of ["mcp__github__get_commit", "mcp__github__list_commits", "mcp__github__get_pull_request_comments", "mcp__gitlab__get_merge_request",
+    "mcp__gmail__list_drafts", "mcp__github__list_workflow_runs"]) {
+    expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → allow`);
+  }
+  for (const t of ["mcp__github__resolve_review_thread", "mcp__sentry__resolve_issue", "mcp__x__fetch_then_send", "mcp__github__merge_pull_request"]) {
+    expect(`${t} → ${mcpVerdict(t)}`).toBe(`${t} → ask`);
+  }
+});

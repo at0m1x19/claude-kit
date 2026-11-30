@@ -1,6 +1,6 @@
 import { expect, test } from "claude-code/testing";
 
-function setup(on, opts: { unpushed?: string } = {}) {
+function setup(on, opts: { unpushed?: string; answer?: string } = {}) {
   const ran: string[] = [];
   on("env.get", ($, e) => ({ value: e.name === "HOME" ? "/home/me" : undefined }));
   on("fs.exists", () => ({ value: false }));
@@ -15,6 +15,9 @@ function setup(on, opts: { unpushed?: string } = {}) {
   on("command.register", () => ({ value: undefined }));
   on("session.start", () => ({ cwd: "/work/repo" }));
   on("tool.call", ($, e) => {
+    if (e.tool === "AskUserQuestion") {
+      return { result: { questions: e.questions, answers: Object.fromEntries(e.questions.map((q) => [q.question, opts.answer ?? "Yes"])) } };
+    }
     ran.push(e.command ?? e.tool);
     return { result: "ran" };
   });
@@ -100,4 +103,21 @@ test("/ship counts as asking for a push and a PR", async ($, on) => {
   expect((await checkBash($, "git push -u origin feature/x")).decision).toBe("allow");
   expect((await checkBash($, "gh pr create -t x -b y")).decision).toBe("allow");
   expect((await checkBash($, "gh pr merge 1")).decision).toBe("ask");
+});
+
+test("'Yes' to Claude's yes/no question about pushing counts as asking for the push", async ($, on) => {
+  setup(on);
+  for (const q of ["Should I push to origin?", "Want me to push?", "OK to push the branch?", "Ready to push?", "Can I push now?", "Should I open a PR?"]) {
+    await say($, "fix the docs");
+    await $.tool.call({ tool: "AskUserQuestion", questions: [{ question: q, header: "Push", options: [{ label: "Yes" }, { label: "No" }], multiSelect: false }] });
+    const command = /PR/.test(q) ? "gh pr create -t x -b y" : "git push origin feature/x";
+    expect(`${q} → ${(await checkBash($, command)).decision}`).toBe(`${q} → allow`);
+  }
+});
+
+test("'No' to the same question approves nothing", async ($, on) => {
+  setup(on, { answer: "No" });
+  await say($, "fix the docs");
+  await $.tool.call({ tool: "AskUserQuestion", questions: [{ question: "Should I push to origin?", header: "Push", options: [{ label: "Yes" }, { label: "No" }], multiSelect: false }] });
+  expect((await checkBash($, "git push origin feature/x")).decision).toBe("ask");
 });

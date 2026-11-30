@@ -25,13 +25,17 @@ const GH_NESTED = { repo: { "deploy-key": new Set(["add", "delete"]) }, issue: {
 const OUTBOUND_HOSTS = /(hooks\.slack\.com|slack\.com\/api|discord(app)?\.com\/api|api\.telegram\.org|graph\.microsoft\.com|webhook\.office\.com|chat\.googleapis\.com|gmail\.googleapis\.com|\.atlassian\.net|api\.linear\.app|api\.notion\.com|api\.bitbucket\.org|dev\.azure\.com|\.visualstudio\.com|\.zendesk\.com\/api|api\.trello\.com|app\.asana\.com\/api|api\.clickup\.com|sentry\.io\/api|api\.sendgrid\.com|api\.mailgun\.net|api\.twilio\.com|api\.pagerduty\.com|api\.opsgenie\.com)/i;
 const WEBHOOK_VAR = /^\$\{?\w*(WEBHOOK|HOOK_URL|SLACK|TEAMS|DISCORD)\w*\}?/i;
 const PACKAGE_PUBLISH = {
-  npm: /^(publish|pub)$/, pnpm: /^publish$/, yarn: /^(publish|npm)$/, bun: /^publish$/, cargo: /^publish$/, gem: /^push$/, twine: /^upload$/,
+  npm: /^(publish|pub|unpublish|deprecate|dist-tag)$/, "docker-compose": /^push$/, pnpm: /^publish$/, yarn: /^(publish|npm)$/, bun: /^publish$/, cargo: /^publish$/, gem: /^push$/, twine: /^upload$/,
   poetry: /^publish$/, docker: /^(push|image)$/, podman: /^push$/, helm: /^push$/, flit: /^publish$/, hatch: /^publish$/, uv: /^publish$/,
   lerna: /^publish$/, mvn: /^deploy$/, gradle: /^publish\w*$/, gradlew: /^publish\w*$/, dotnet: /^nuget$/, vsce: /^publish$/,
   ovsx: /^publish$/, goreleaser: /^release$/, changeset: /^publish$/, "semantic-release": /^/, "release-it": /^/,
 };
 const PM_VALUE_OPTS = /^(--filter|-F|--workspace|-w|--registry|--tag|--access|--otp|--dir|-C|--prefix|--cwd|-p|--project)$/;
-const RUNNERS = new Set(["npx", "bunx", "pnpx"]);
+const RUNNERS = new Set(["npx", "bunx", "pnpx", "uvx"]);
+const DEPLOYS = {
+  fly: /^deploy$/, flyctl: /^deploy$/, firebase: /^deploy$/, wrangler: /^(deploy|publish)$/, netlify: /^deploy$/, railway: /^up$/,
+  eb: /^deploy$/, gcloud: /^(app|run|functions)\s+deploy$/, az: /^(webapp|functionapp|staticwebapp)\s+(deploy|up)$/,
+};
 const TICKET_CLIS = new Set(["jira", "acli", "linear"]);
 const TICKET_WRITE = /^(create|new|add|comment|update|edit|set|transition|move|assign|unassign|delete|remove|close|reopen|link|attach|upload|post|send|log|archive)$/i;
 const FORGE_API = /(api\.github\.com|github\.com\/api|gitlab\.[^/\s]*\/api|\/\/[^/\s]*(github|gitlab|ghe|git\.)[^/\s]*\/api\/(v[34]\/|graphql))/i;
@@ -118,8 +122,8 @@ function packageTool(seg) {
     args = rest.slice(at + 1);
   }
   if (/^python\d*(\.\d+)?$/.test(cmd) && args[0] === "-m") [cmd, args] = [args[1] ?? "", args.slice(2)];
-  if (cmd === "./gradlew") cmd = "gradlew";
-  return { cmd: cmd.split("/").pop(), args };
+  const base = cmd.split("/").pop();
+  return { cmd: base === "mvnw" ? "mvn" : base, args };
 }
 
 function packageAction(seg) {
@@ -130,12 +134,21 @@ function packageAction(seg) {
   if (tool.args.some((a) => a === "--dry-run" || a === "-n" || a === "--dryrun")) return null;
   if (tool.cmd === "docker") {
     if (words[0] === "push" || (words[0] === "image" && words[1] === "push") || (words[0] === "compose" && words.includes("push"))) return "publish";
-    return words[0] === "buildx" && tool.args.some((a) => a === "--push" || /^--output=.*push=true/.test(a)) ? "publish" : null;
+    return (words[0] === "buildx" || words[0] === "build") && tool.args.some((a) => a === "--push" || /^--output=.*push=true/.test(a)) ? "publish" : null;
   }
   if (tool.cmd === "yarn" && words[0] === "npm") return words[1] === "publish" ? "publish" : null;
   if (tool.cmd === "dotnet") return words[0] === "nuget" && words[1] === "push" ? "publish" : null;
+  if (tool.cmd === "npm" && words[0] === "dist-tag") return /^(add|rm)$/.test(words[1] ?? "") ? "publish" : null;
   if (/^(semantic-release|release-it)$/.test(tool.cmd)) return "publish";
   return words.some((w) => sub.test(w)) && (tool.cmd !== "mvn" || words.includes("deploy")) ? "publish" : null;
+}
+
+function deployAction(seg) {
+  const words = seg.args.filter((a, i) => !a.startsWith("-") && !/^--?(project|region|config|app|name|resource-group|g|n)$/.test(seg.args[i - 1] ?? ""));
+  if (seg.cmd === "vercel") return words.length === 0 || /^(deploy|redeploy|promote|rollback)$/.test(words[0]) ? "vercel deploy" : null;
+  const rule = DEPLOYS[seg.cmd];
+  if (!rule || seg.args.some((a) => a === "--dry-run")) return null;
+  return rule.test(words.slice(0, rule.source.includes("\\s") ? 2 : 1).join(" ")) ? `${seg.cmd} ${words.slice(0, 2).join(" ")}`.trim() : null;
 }
 
 function ticketAction(seg) {
@@ -143,7 +156,7 @@ function ticketAction(seg) {
   return words && words.filter((a) => !a.startsWith("-")).slice(0, 3).some((w) => TICKET_WRITE.test(w)) ? "publish" : null;
 }
 
-const POSTS = /^(gh (pr (create|comment|review|edit|ready)|issue (create|comment|edit))|glab (mr (create|note|comment|update)|issue (create|note|update)))$/;
+const POSTS = /^(gh (pr (create|comment)|issue (create|comment))|glab (mr (create|note|comment)|issue (create|note)))$/;
 
 /** Each outbound action in a command as { kind, key }: kind "push" or "post" can be approved in words, "other" cannot. */
 export function outboundActions(command) {
@@ -161,11 +174,16 @@ export function outboundActions(command) {
       if (action === "push" || action === "publish") {
         const words = seg.args.filter((a, i) => !a.startsWith("-") && !/^(-R|--repo|-X|--method)$/.test(seg.args[i - 1] ?? ""));
         key = [seg.cmd, ...words.slice(0, 2)].join(" ");
-        kind = POSTS.test(key) ? "post" : "other";
+        const mutation = /mutation[^{]*\{\s*(\w+)/.exec(seg.args.join(" "));
+        if (words[0] === "api" && words[1] === "graphql") key = `gh api graphql ${mutation?.[1] ?? seg.args.join(" ")}`;
+        const elsewhere = seg.args.some((a) => /^(-R|--repo)(=|$)/.test(a));
+        kind = POSTS.test(key) && !elsewhere ? "post" : "other";
       }
     } else if (HTTP_CLIENTS.has(seg.cmd) && httpRequest(seg).writes) {
       const target = seg.args.find((a) => FORGE_API.test(a) || OUTBOUND_HOSTS.test(a) || WEBHOOK_VAR.test(a));
       if (target) [kind, key] = ["other", `${seg.cmd} ${target.replace(/^\w+:\/\//, "").split(/[/?]/)[0]}`];
+    } else if (deployAction(seg)) {
+      [kind, key] = ["other", deployAction(seg)];
     } else if (packageAction(seg)) {
       [kind, key] = ["other", `${packageTool(seg).cmd} publish`];
     } else if (ticketAction(seg)) {

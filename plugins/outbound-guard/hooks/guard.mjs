@@ -58,7 +58,7 @@ export function register(on) {
     if (next.origin.plugin !== "engine" || e.agentId !== undefined || ran.isError || ran.deny !== undefined) return ran;
     if (ran.result?.afkTimeoutMs !== undefined) return ran;
     const picked = Object.entries(ran.result?.answers ?? {}).map(([q, a]) => (YES.test(String(a).trim()) && !/\s(or|или)\s/i.test(q)
-      ? `${a}. ${q.replace(/\?+\s*$/, "")}` : String(a)));
+      ? `${a}. ${asRequest(q)}` : String(a)));
     const typed = typeof ran.result?.response === "string" ? [ran.result.response] : [];
     const answers = [...picked, ...typed].filter(Boolean);
     if (answers.length > 0) messages = [...(messages ?? []), answers.join("\n")];
@@ -78,6 +78,16 @@ export function register(on) {
     }
     return next(e);
   });
+}
+
+function asRequest(question) {
+  return question.trim().replace(/\?+\s*$/, "")
+    .replace(/^(should|shall|can|may|could) (i|we) /i, "")
+    .replace(/^(do you )?want me to /i, "")
+    .replace(/^would you like me to /i, "")
+    .replace(/^(is it )?(ok|okay|fine|alright|safe) (to|if i) /i, "")
+    .replace(/^(are you )?ready (for me )?to /i, "")
+    .replace(/^(мне )?(можно|стоит|нужно|надо) /i, "");
 }
 
 function asCall(e) {
